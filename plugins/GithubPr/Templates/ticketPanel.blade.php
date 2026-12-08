@@ -40,7 +40,7 @@
 @endphp
 
 {{-- Rendered inside ticketDetails.blade.php (outer form). Zero nested forms allowed here: use HTMX attributes only. --}}
-<div id="{{ $panelId }}" class="githubpr-panel" style="margin-top:16px; border:1px solid var(--main-border-color, #e5e7eb); border-radius:6px; padding:12px; background:var(--secondary-background, #fff);">
+<div id="{{ $panelId }}" class="githubpr-panel" style="margin-top:16px; border:1px solid var(--main-border-color, #e5e7eb); border-radius:6px; padding:12px; background:var(--secondary-background, #fff); box-sizing:border-box; max-width:100%; overflow:hidden;">
     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:6px;">
         <strong style="font-size:13px;">
             <i class="fa-brands fa-github" style="margin-right:4px;"></i> GitHub
@@ -181,12 +181,12 @@
             </div>
         @endif
 
-        <div style="margin-bottom:10px; padding:6px 8px; border-radius:4px; background:rgba(0,0,0,0.03); font-size:11px;">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-                <code style="word-break:break-all; font-size:11px;">{{ $gitCmd }}</code>
+        <div style="margin-bottom:10px; padding:6px 8px; border-radius:4px; background:rgba(0,0,0,0.03); border:1px solid rgba(0,0,0,0.06); font-size:11px; max-width:100%; overflow:hidden;">
+            <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px; min-width:0;">
+                <code style="flex:1; min-width:0; white-space:normal; overflow-wrap:anywhere; word-break:break-word; background:transparent; border:none; padding:0; color:#374151; font-size:11px; line-height:1.45;">{{ $gitCmd }}</code>
                 <button type="button"
                         class="btn btn-xs btn-outline"
-                        style="font-size:11px; padding:2px 6px; flex-shrink:0;"
+                        style="font-size:11px; padding:2px 8px; flex-shrink:0; white-space:nowrap;"
                         onclick="navigator.clipboard && navigator.clipboard.writeText(@js($gitCmd)); this.innerText='Copied'; setTimeout(() => { this.innerText='Copy'; }, 1500);">
                     Copy
                 </button>
