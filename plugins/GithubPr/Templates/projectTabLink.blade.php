@@ -1,1 +1,1 @@
-<x-global::navigation.section-tabs.tab for="githubpr" icon="fa-brands fa-github">GitHub PR</x-global::navigation.section-tabs.tab>
+<li><a href="#githubpr"><span class="fa-brands fa-github"></span> GitHub PR</a></li>

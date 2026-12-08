@@ -5,7 +5,7 @@
 <div id="githubpr">
     <div class="row">
         <div class="col-md-8">
-            <x-global::elements.section-header icon="fa-brands fa-github">GitHub Account Connection</x-global::elements.section-header>
+            <h4 class="widgettitle title-light"><span class="fa-brands fa-github"></span> GitHub Account Connection</h4>
 
             <p style="color:#6b7280; margin-bottom:16px;">
                 Connect your personal GitHub account to create remote branches, toggle Draft/Ready, merge, or close Pull Requests directly from Leantime tasks.

@@ -5,7 +5,7 @@
 <div id="githubpr">
     <div class="row">
         <div class="col-md-10">
-            <x-global::elements.section-header icon="fa-brands fa-github">GitHub PR Integration Diagnostics</x-global::elements.section-header>
+            <h4 class="widgettitle title-light"><span class="fa-brands fa-github"></span> GitHub PR Integration Diagnostics</h4>
 
             <p style="color:#6b7280; margin-bottom:16px;">
                 Credentials are managed via server environment variables (<code>.env</code>) and a read-only mounted GitHub App private key.

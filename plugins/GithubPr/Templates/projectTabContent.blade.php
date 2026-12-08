@@ -10,7 +10,7 @@
 <div id="githubpr">
     <div class="row">
         <div class="col-md-12">
-            <x-global::elements.section-header icon="fa-brands fa-github">GitHub Repositories &amp; PR Automation</x-global::elements.section-header>
+            <h4 class="widgettitle title-light"><span class="fa-brands fa-github"></span> GitHub Repositories &amp; PR Automation</h4>
         </div>
     </div>
 
