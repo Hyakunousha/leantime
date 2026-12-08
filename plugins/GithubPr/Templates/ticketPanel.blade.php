@@ -118,7 +118,7 @@
             <div id="{{ $branchBoxId }}" style="display:none; border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:8px; margin-bottom:10px; font-size:12px; background:rgba(0,0,0,0.02);">
                 <div style="margin-bottom:6px;">
                     <label for="{{ $branchRepoId }}" style="font-size:11px; display:block; margin-bottom:2px;">Repository</label>
-                    <select id="{{ $branchRepoId }}" name="branch_repo" style="width:100%; font-size:12px; padding:3px 6px; margin:0;"
+                    <select id="{{ $branchRepoId }}" name="branch_repo" style="width:100%; font-size:12px; padding:4px 28px 4px 8px; margin:0; height:auto; background-position:right 8px center;"
                             onchange="var opt = this.options[this.selectedIndex]; if (opt && opt.dataset.base) { document.getElementById('{{ $branchBaseId }}').value = opt.dataset.base; }">
                         @foreach ($projectRepos as $r)
                             <option value="{{ $r['repo_full_name'] }}" data-base="{{ $r['default_branch'] }}">{{ $r['repo_full_name'] }}</option>
@@ -149,7 +149,7 @@
             <div id="{{ $prApiBoxId }}" style="display:none; border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:8px; margin-bottom:10px; font-size:12px; background:rgba(0,0,0,0.02);">
                 <div style="margin-bottom:6px;">
                     <label for="{{ $prRepoId }}" style="font-size:11px; display:block; margin-bottom:2px;">Repository</label>
-                    <select id="{{ $prRepoId }}" name="pr_repo" style="width:100%; font-size:12px; padding:3px 6px; margin:0;"
+                    <select id="{{ $prRepoId }}" name="pr_repo" style="width:100%; font-size:12px; padding:4px 28px 4px 8px; margin:0; height:auto; background-position:right 8px center;"
                             onchange="var opt = this.options[this.selectedIndex]; if (opt && opt.dataset.base) { document.getElementById('{{ $prBaseId }}').value = opt.dataset.base; }">
                         @foreach ($projectRepos as $r)
                             <option value="{{ $r['repo_full_name'] }}" data-base="{{ $r['default_branch'] }}">{{ $r['repo_full_name'] }}</option>
@@ -280,7 +280,7 @@
                     @if ($isOpenOrDraft && $isOAuthConfigured)
                         <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
                             @if ($mergeGuard['allowed'])
-                                <select id="{{ $mergeSelectId }}" name="merge_method" style="font-size:11px; padding:2px 4px; margin:0; width:auto;">
+                                <select id="{{ $mergeSelectId }}" name="merge_method" style="font-size:11px; padding:4px 28px 4px 10px; margin:0; width:auto; min-width:88px; height:auto; line-height:1.3; background-position:right 8px center;">
                                     <option value="squash">Squash</option>
                                     <option value="merge">Merge</option>
                                     <option value="rebase">Rebase</option>
