@@ -247,6 +247,47 @@ class ReferenceParser
     }
 
     /**
+     * Check whether a PR description or comment already contains a direct link to the given task ID.
+     */
+    public static function prTextContainsTaskLink(string $text, int $ticketId): bool
+    {
+        if ($text === '' || $ticketId <= 0) {
+            return false;
+        }
+
+        if (str_contains($text, sprintf('<!-- leantime-githubpr:task-%d -->', $ticketId))) {
+            return true;
+        }
+
+        return (bool) preg_match(sprintf('/tickets\/showTicket\/%d(?![0-9])/i', $ticketId), $text);
+    }
+
+    /**
+     * Build the idempotent Markdown comment posted by the GitHub App when a PR lacks a Leantime task link.
+     */
+    public static function buildBacklinkComment(
+        int $ticketId,
+        string $headline,
+        string $ticketType,
+        string $leantimeBaseUrl
+    ): string {
+        $typeLabel = self::resolveTypePrefix($ticketType)['label'];
+        $taskUrl = self::buildTaskUrl($ticketId, $leantimeBaseUrl);
+        $cleanHeadline = trim(strip_tags($headline));
+        $linkText = $cleanHeadline !== ''
+            ? sprintf('LT-%d — %s', $ticketId, str_replace(['[', ']'], ['(', ')'], $cleanHeadline))
+            : sprintf('LT-%d', $ticketId);
+
+        return sprintf(
+            "<!-- leantime-githubpr:task-%d -->\n**Leantime Task:** [%s](%s) (`%s`)\n",
+            $ticketId,
+            $linkText,
+            $taskUrl,
+            $typeLabel
+        );
+    }
+
+    /**
      * Build a ready-to-paste AI IDE prompt (Cursor / Antigravity / Claude Code)
      * that drives the Leantime MCP -> git checkout -> PR creation workflow.
      */

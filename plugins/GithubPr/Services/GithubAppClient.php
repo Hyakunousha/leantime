@@ -363,6 +363,28 @@ class GithubAppClient
     }
 
     /**
+     * List timeline comments on a Pull Request (used for idempotency checks before backlinking).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listPullRequestComments(string $repoFullName, int $prNumber): array
+    {
+        $result = $this->installationGet("repos/{$repoFullName}/issues/{$prNumber}/comments", ['per_page' => 50]);
+
+        return is_array($result) ? $result : [];
+    }
+
+    /**
+     * Post a timeline comment on a Pull Request as the GitHub App installation.
+     *
+     * @return array<string, mixed>
+     */
+    public function postPullRequestComment(string $repoFullName, int $prNumber, string $body): array
+    {
+        return $this->installationPost("repos/{$repoFullName}/issues/{$prNumber}/comments", ['body' => $body]);
+    }
+
+    /**
      * Execute an authenticated GET against the GitHub API using the Installation Token.
      *
      * @param  array<string, mixed>  $query
@@ -380,6 +402,29 @@ class GithubAppClient
                 $freshToken = $this->getInstallationToken(forceRefresh: true);
 
                 return $this->request('GET', $path, $freshToken, $query);
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Execute an authenticated POST against the GitHub API using the Installation Token.
+     *
+     * @param  array<string, mixed>  $json
+     * @return array<string, mixed>
+     */
+    private function installationPost(string $path, array $json): array
+    {
+        $token = $this->getInstallationToken();
+
+        try {
+            return $this->request('POST', $path, $token, [], $json);
+        } catch (RuntimeException $e) {
+            if (str_contains($e->getMessage(), 'HTTP 401')) {
+                $freshToken = $this->getInstallationToken(forceRefresh: true);
+
+                return $this->request('POST', $path, $freshToken, [], $json);
             }
 
             throw $e;

@@ -143,6 +143,12 @@ class PrSyncService
                 $this->statusService->handlePrLifecycleEvent($ticketId, $repoFullName, $trigger, $snapshot);
             }
 
+            // If PR was opened manually without a Leantime task link in its body, post an idempotent backlink comment.
+            if ($action === 'opened') {
+                $prBody = (string) ($snapshot['body'] ?? ($pr['body'] ?? ''));
+                $this->ensurePrBacklinkComment($repoFullName, $prNumber, $prBody, $ticket);
+            }
+
             $syncedTickets[] = $ticketId;
         }
 
@@ -392,6 +398,48 @@ class PrSyncService
             'changed_files' => (int) ($webhookPr['changed_files'] ?? 0),
             'author_login' => isset($webhookPr['user']['login']) ? (string) $webhookPr['user']['login'] : null,
         ];
+    }
+
+    /**
+     * Post a single idempotent Leantime Task backlink comment on a GitHub PR
+     * if neither the PR description nor existing comments already link to that task.
+     *
+     * @param  array{id: int, projectId: int, status: int, headline: string, type: string}  $ticket
+     */
+    private function ensurePrBacklinkComment(string $repoFullName, int $prNumber, string $prBody, array $ticket): void
+    {
+        if (! $this->config->isAppConfigured()) {
+            return;
+        }
+
+        $ticketId = (int) $ticket['id'];
+        if (ReferenceParser::prTextContainsTaskLink($prBody, $ticketId)) {
+            return;
+        }
+
+        try {
+            foreach ($this->githubClient->listPullRequestComments($repoFullName, $prNumber) as $comment) {
+                if (ReferenceParser::prTextContainsTaskLink((string) ($comment['body'] ?? ''), $ticketId)) {
+                    return;
+                }
+            }
+
+            $commentBody = ReferenceParser::buildBacklinkComment(
+                $ticketId,
+                (string) $ticket['headline'],
+                (string) ($ticket['type'] ?? 'task'),
+                $this->config->getAppBaseUrl()
+            );
+
+            $this->githubClient->postPullRequestComment($repoFullName, $prNumber, $commentBody);
+        } catch (RuntimeException $e) {
+            Log::warning('GithubPr: failed to post backlink comment on PR', [
+                'repo' => $repoFullName,
+                'pr' => $prNumber,
+                'ticket_id' => $ticketId,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

@@ -290,6 +290,17 @@ assertSameValue(true, str_contains($aiPrompt, '`feat: [LT-89] Add file sorting`'
 assertSameValue(true, str_contains($aiPrompt, '`Hyakunousha/h-musubi`'), 'AI prompt includes bound repo');
 assertSameValue(true, str_contains($aiPrompt, 'https://leantime.joseph-yin.com/tickets/showTicket/89'), 'AI prompt includes direct Leantime task URL');
 
+// 10. ReferenceParser::prTextContainsTaskLink & buildBacklinkComment (auto-backlink idempotency)
+assertSameValue(true, ReferenceParser::prTextContainsTaskLink('See https://leantime.joseph-yin.com/tickets/showTicket/89', 89), 'detects direct task URL in PR body');
+assertSameValue(true, ReferenceParser::prTextContainsTaskLink('See https://leantime.joseph-yin.com/#/tickets/showTicket/89', 89), 'detects hash task URL in PR body');
+assertSameValue(false, ReferenceParser::prTextContainsTaskLink('See https://leantime.joseph-yin.com/tickets/showTicket/890', 89), 'does not falsely match 89 inside 890');
+assertSameValue(false, ReferenceParser::prTextContainsTaskLink('Ref: LT-89 (no URL)', 89), 'returns false when only LT-89 text without clickable URL');
+
+$backlink = ReferenceParser::buildBacklinkComment(89, '[File Management] Add sorting', 'task', 'https://leantime.joseph-yin.com');
+assertSameValue(true, ReferenceParser::prTextContainsTaskLink($backlink, 89), 'generated backlink comment is detected as idempotent');
+assertSameValue(true, str_contains($backlink, 'https://leantime.joseph-yin.com/tickets/showTicket/89'), 'backlink comment contains clickable URL');
+assertSameValue(true, str_contains($backlink, '(`Task`)'), 'backlink comment contains ticket type label');
+
 if ($failed > 0) {
     fwrite(STDERR, sprintf("\nFAILED: %d passed, %d failed\n", $passed, $failed));
     exit(1);
