@@ -78,6 +78,84 @@ class TicketPanel
         }
     }
 
+    public function createPr(Request $request, int $ticketId): Response
+    {
+        $ticket = $this->authorizeTicket($ticketId);
+        if ($ticket === null) {
+            return new Response('Forbidden', 403);
+        }
+
+        $userId = (int) session('userdata.id');
+        $repo = trim((string) $request->input('pr_repo', ''));
+        $headBranch = trim((string) $request->input('pr_head', ''));
+        $baseBranch = trim((string) $request->input('pr_base', 'main')) ?: 'main';
+        $title = trim((string) $request->input('pr_title', ''));
+        $body = trim((string) $request->input('pr_body', ''));
+        $draft = $request->boolean('pr_draft');
+
+        $binding = $this->projectRepoRepo->findByProjectAndRepo($ticket['projectId'], $repo);
+        if ($binding === null) {
+            return $this->renderPanelResponse($ticketId, 'Selected repository is not bound to this project.', 'error');
+        }
+
+        if ($headBranch === '') {
+            return $this->renderPanelResponse($ticketId, 'Please enter the source (head) branch name.', 'error');
+        }
+
+        if ($title === '') {
+            $title = sprintf('[LT-%d] %s', $ticketId, trim(strip_tags($ticket['headline'])));
+        }
+
+        if ($body === '') {
+            $taskUrl = $this->config->getAppBaseUrl().'/#/tickets/showTicket/'.$ticketId;
+            $body = sprintf("Leantime Task: %s\nRef: LT-%d\n", $taskUrl, $ticketId);
+        }
+
+        try {
+            $created = $this->userClient->createPullRequest($userId, $repo, $title, $headBranch, $baseBranch, $body, $draft);
+            $prNumber = (int) ($created['number'] ?? 0);
+
+            if ($prNumber > 0) {
+                $snapshot = $this->config->isAppConfigured()
+                    ? $this->syncService->linkPullRequestToTicket($ticketId, $repo, $prNumber)
+                    : [
+                        'repo_full_name' => $repo,
+                        'pr_number' => $prNumber,
+                        'title' => (string) ($created['title'] ?? $title),
+                        'url' => (string) ($created['html_url'] ?? ''),
+                        'head_branch' => $headBranch,
+                        'base_branch' => $baseBranch,
+                        'state' => $draft ? 'draft' : 'open',
+                        'review_state' => 'pending',
+                        'reviewers' => [],
+                        'ci_state' => 'unknown',
+                        'ci_url' => null,
+                        'mergeable' => null,
+                        'mergeable_state' => null,
+                        'additions' => 0,
+                        'deletions' => 0,
+                        'changed_files' => 0,
+                        'author_login' => isset($created['user']['login']) ? (string) $created['user']['login'] : null,
+                    ];
+
+                if (! $this->config->isAppConfigured()) {
+                    $this->prRepo->upsertForTicket($ticketId, $snapshot);
+                }
+
+                $this->branchRepo->upsert($ticketId, $repo, $headBranch, $baseBranch, $userId);
+                $this->statusService->handlePrLifecycleEvent($ticketId, $repo, $draft ? 'opened' : 'ready_for_review', $snapshot);
+            }
+
+            return $this->renderPanelResponse(
+                $ticketId,
+                sprintf('Created %sPR %s#%d.', $draft ? 'Draft ' : '', $repo, $prNumber),
+                'success'
+            );
+        } catch (RuntimeException $e) {
+            return $this->renderPanelResponse($ticketId, 'Create PR failed: '.$e->getMessage(), 'error');
+        }
+    }
+
     public function linkPr(Request $request, int $ticketId): Response
     {
         $ticket = $this->authorizeTicket($ticketId);
@@ -345,6 +423,8 @@ class TicketPanel
             'createPrUrl' => $createPrUrl,
             'searchPrsUrl' => $searchPrsUrl,
             'suggestedBranch' => $suggestedBranch,
+            'defaultPrTitle' => sprintf('[LT-%d] %s', $ticketId, trim(strip_tags($ticket['headline']))),
+            'defaultPrBody' => sprintf("Leantime Task: %s/#/tickets/showTicket/%d\nRef: LT-%d\n", $this->config->getAppBaseUrl(), $ticketId, $ticketId),
             'isAppConfigured' => $this->config->isAppConfigured(),
             'isOAuthConfigured' => $this->userClient->isOAuthConfigured(),
             'userGithub' => $userGithub,

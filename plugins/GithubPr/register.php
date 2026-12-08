@@ -6,6 +6,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Log;
 use Leantime\Core\Events\EventDispatcher;
 use Leantime\Domain\Tickets\Repositories\Tickets as TicketRepository;
+use Leantime\Plugins\GithubPr\Controllers\AdminSettings;
 use Leantime\Plugins\GithubPr\Controllers\TicketPanel;
 use Leantime\Plugins\GithubPr\Repositories\PrRepository;
 use Leantime\Plugins\GithubPr\Repositories\ProjectRepoRepository;
@@ -199,7 +200,32 @@ EventDispatcher::add_event_listener(
     }
 );
 
-// 8. Daily cron cleanup: prune webhook delivery deduplication rows older than 30 days
+// 8. Inject GitHub PR diagnostics tab into Company Settings (`setting/editCompanySettings`)
+EventDispatcher::add_event_listener(
+    'leantime.domain.setting.templates.editCompanySettings.tabs',
+    function (): void {
+        try {
+            echo app('view')->make('githubpr::adminTabLink')->render();
+        } catch (\Throwable $e) {
+            Log::error('GithubPr: failed to render admin tab link', ['error' => $e->getMessage()]);
+        }
+    }
+);
+
+EventDispatcher::add_event_listener(
+    'leantime.domain.setting.templates.editCompanySettings.tabsContent',
+    function (): void {
+        try {
+            /** @var AdminSettings $adminController */
+            $adminController = app()->make(AdminSettings::class);
+            echo app('view')->make('githubpr::adminTabContent', $adminController->buildDiagnosticsData())->render();
+        } catch (\Throwable $e) {
+            Log::error('GithubPr: failed to render admin tab content', ['error' => $e->getMessage()]);
+        }
+    }
+);
+
+// 9. Daily cron cleanup: prune webhook delivery deduplication rows older than 30 days
 EventDispatcher::add_event_listener(
     'leantime.core.console.consolekernel.schedule.cron',
     function (array $params): void {

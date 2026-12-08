@@ -1,11 +1,16 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Leantime\Plugins\GithubPr\Controllers\AdminSettings;
 use Leantime\Plugins\GithubPr\Controllers\Api;
 use Leantime\Plugins\GithubPr\Controllers\OAuth;
 use Leantime\Plugins\GithubPr\Controllers\ProjectSettings;
 use Leantime\Plugins\GithubPr\Controllers\TicketPanel;
 use Leantime\Plugins\GithubPr\Controllers\Webhook;
+
+// Admin Global Settings connection diagnostics
+Route::post('/githubpr/admin/test-connection', [AdminSettings::class, 'testConnection'])
+    ->name('githubpr.admin.testConnection');
 
 // Public HMAC-authenticated GitHub Webhook endpoint
 Route::post('/webhook/githubpr', [Webhook::class, 'handle'])->name('githubpr.webhook');
@@ -40,6 +45,10 @@ Route::get('/githubpr/tickets/{ticketId}/panel', [TicketPanel::class, 'show'])
 Route::post('/githubpr/tickets/{ticketId}/branches', [TicketPanel::class, 'createBranch'])
     ->whereNumber('ticketId')
     ->name('githubpr.ticket.createBranch');
+
+Route::post('/githubpr/tickets/{ticketId}/prs', [TicketPanel::class, 'createPr'])
+    ->whereNumber('ticketId')
+    ->name('githubpr.ticket.createPr');
 
 Route::post('/githubpr/tickets/{ticketId}/link', [TicketPanel::class, 'linkPr'])
     ->whereNumber('ticketId')

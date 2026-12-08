@@ -8,6 +8,14 @@
     $branchRepoId = 'githubpr-branch-repo-'.$ticketId;
     $branchBaseId = 'githubpr-branch-base-'.$ticketId;
     $branchNameId = 'githubpr-branch-name-'.$ticketId;
+    $prApiBoxId = 'githubpr-pr-api-box-'.$ticketId;
+    $prRepoId = 'githubpr-pr-repo-'.$ticketId;
+    $prHeadId = 'githubpr-pr-head-'.$ticketId;
+    $prBaseId = 'githubpr-pr-base-'.$ticketId;
+    $prTitleId = 'githubpr-pr-title-'.$ticketId;
+    $prBodyId = 'githubpr-pr-body-'.$ticketId;
+    $prDraftId = 'githubpr-pr-draft-'.$ticketId;
+    $activeHeadDefault = ! empty($branches) ? (string) $branches[0]['branch_name'] : $suggestedBranch;
     $gitCmd = ! empty($branches)
         ? 'git fetch origin && git checkout '.$branches[0]['branch_name']
         : 'git checkout -b '.$suggestedBranch;
@@ -68,12 +76,18 @@
                             onclick="var el = document.getElementById('{{ $branchBoxId }}'); if (el) { el.style.display = el.style.display === 'none' ? 'block' : 'none'; }">
                         <i class="fa fa-code-branch"></i> Create Branch
                     </button>
+                    <button type="button"
+                            class="btn btn-outline btn-sm"
+                            style="font-size:12px; padding:4px 8px;"
+                            onclick="var el = document.getElementById('{{ $prApiBoxId }}'); if (el) { el.style.display = el.style.display === 'none' ? 'block' : 'none'; }">
+                        <i class="fa fa-plus"></i> Create PR (API)
+                    </button>
                 @else
                     <button type="button"
                             class="btn btn-outline btn-sm"
                             disabled="disabled"
                             style="font-size:12px; padding:4px 8px; opacity:0.6; cursor:not-allowed;"
-                            title="{{ $userGithub === null ? 'Connect your GitHub account in Profile Settings to create remote branches' : 'You do not have write permission on any bound repository' }}">
+                            title="{{ $userGithub === null ? 'Connect your GitHub account in Profile Settings to create remote branches or PRs' : 'You do not have write permission on any bound repository' }}">
                         <i class="fa fa-code-branch"></i> Create Branch
                     </button>
                 @endif
@@ -120,6 +134,50 @@
                         hx-swap="outerHTML">
                     Create Remote Branch
                 </button>
+            </div>
+
+            <div id="{{ $prApiBoxId }}" style="display:none; border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:8px; margin-bottom:10px; font-size:12px; background:rgba(0,0,0,0.02);">
+                <div style="margin-bottom:6px;">
+                    <label for="{{ $prRepoId }}" style="font-size:11px; display:block; margin-bottom:2px;">Repository</label>
+                    <select id="{{ $prRepoId }}" name="pr_repo" style="width:100%; font-size:12px; padding:3px 6px; margin:0;"
+                            onchange="var opt = this.options[this.selectedIndex]; if (opt && opt.dataset.base) { document.getElementById('{{ $prBaseId }}').value = opt.dataset.base; }">
+                        @foreach ($projectRepos as $r)
+                            <option value="{{ $r['repo_full_name'] }}" data-base="{{ $r['default_branch'] }}">{{ $r['repo_full_name'] }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div style="display:flex; gap:6px; margin-bottom:6px;">
+                    <div style="flex:1; min-width:0;">
+                        <label for="{{ $prHeadId }}" style="font-size:11px; display:block; margin-bottom:2px;">Head Branch (pushed)</label>
+                        <input type="text" id="{{ $prHeadId }}" name="pr_head" value="{{ $activeHeadDefault }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
+                    </div>
+                    <div style="flex:0 0 36%;">
+                        <label for="{{ $prBaseId }}" style="font-size:11px; display:block; margin-bottom:2px;">Base Branch</label>
+                        <input type="text" id="{{ $prBaseId }}" name="pr_base" value="{{ $defaultRepo['default_branch'] }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
+                    </div>
+                </div>
+                <div style="margin-bottom:6px;">
+                    <label for="{{ $prTitleId }}" style="font-size:11px; display:block; margin-bottom:2px;">PR Title</label>
+                    <input type="text" id="{{ $prTitleId }}" name="pr_title" value="{{ $defaultPrTitle ?? '' }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
+                </div>
+                <div style="margin-bottom:6px;">
+                    <label for="{{ $prBodyId }}" style="font-size:11px; display:block; margin-bottom:2px;">Description</label>
+                    <textarea id="{{ $prBodyId }}" name="pr_body" rows="3" style="width:100%; font-size:11px; padding:4px 6px; margin:0;">{{ $defaultPrBody ?? '' }}</textarea>
+                </div>
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                    <label style="font-size:11px; margin:0; font-weight:normal;">
+                        <input type="checkbox" id="{{ $prDraftId }}" name="pr_draft" value="1" /> Create as Draft
+                    </label>
+                    <button type="button"
+                            class="btn btn-primary btn-xs"
+                            style="font-size:11px; padding:3px 8px;"
+                            hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs"
+                            hx-include="#{{ $prRepoId }}, #{{ $prHeadId }}, #{{ $prBaseId }}, #{{ $prTitleId }}, #{{ $prBodyId }}, #{{ $prDraftId }}"
+                            hx-target="#{{ $panelId }}"
+                            hx-swap="outerHTML">
+                        Create PR
+                    </button>
+                </div>
             </div>
         @endif
 

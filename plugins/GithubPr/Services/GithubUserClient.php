@@ -271,6 +271,36 @@ class GithubUserClient
     }
 
     /**
+     * Create a Pull Request directly via GitHub REST API using the acting user's OAuth token.
+     *
+     * @return array<string, mixed>
+     */
+    public function createPullRequest(
+        int $userId,
+        string $repoFullName,
+        string $title,
+        string $headBranch,
+        string $baseBranch,
+        string $body = '',
+        bool $draft = false,
+    ): array {
+        $token = $this->requireUserToken($userId);
+
+        return $this->apiRequest(
+            'POST',
+            sprintf('repos/%s/pulls', $repoFullName),
+            $token,
+            [
+                'title' => $title,
+                'head' => $headBranch,
+                'base' => $baseBranch,
+                'body' => $body,
+                'draft' => $draft,
+            ]
+        );
+    }
+
+    /**
      * Merge a Pull Request using the acting user's OAuth token (`squash | merge | rebase`).
      *
      * @return array<string, mixed>
