@@ -466,11 +466,50 @@ class GithubAppClient
         $decoded = $body !== '' ? json_decode($body, true) : [];
 
         if ($status < 200 || $status >= 300) {
-            $msg = is_array($decoded) && isset($decoded['message']) ? (string) $decoded['message'] : $body;
+            $msg = self::formatApiError($decoded, $body);
             throw new RuntimeException(sprintf('GitHub API HTTP %d (%s %s): %s', $status, $method, $path, $msg));
         }
 
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * Extract human-readable error details from GitHub REST API error payloads (including 422 `errors[]`).
+     */
+    public static function formatApiError(mixed $decoded, string $rawBody = ''): string
+    {
+        if (! is_array($decoded)) {
+            return $rawBody !== '' ? $rawBody : 'Unknown GitHub API error';
+        }
+
+        $base = isset($decoded['message']) ? trim((string) $decoded['message']) : '';
+        $details = [];
+
+        if (! empty($decoded['errors']) && is_array($decoded['errors'])) {
+            foreach ($decoded['errors'] as $err) {
+                if (is_string($err) && trim($err) !== '') {
+                    $details[] = trim($err);
+                } elseif (is_array($err)) {
+                    if (! empty($err['message'])) {
+                        $details[] = trim((string) $err['message']);
+                    } elseif (! empty($err['field']) || ! empty($err['code'])) {
+                        $details[] = trim(sprintf(
+                            '%s %s',
+                            (string) ($err['field'] ?? ''),
+                            (string) ($err['code'] ?? '')
+                        ));
+                    }
+                }
+            }
+        }
+
+        if ($details !== []) {
+            $joined = implode('; ', array_unique($details));
+
+            return $base !== '' ? $base.': '.$joined : $joined;
+        }
+
+        return $base !== '' ? $base : ($rawBody !== '' ? $rawBody : 'Unknown GitHub API error');
     }
 
     private static function base64UrlEncode(string $data): string

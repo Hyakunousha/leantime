@@ -301,6 +301,24 @@ assertSameValue(true, ReferenceParser::prTextContainsTaskLink($backlink, 89), 'g
 assertSameValue(true, str_contains($backlink, 'https://leantime.joseph-yin.com/tickets/showTicket/89'), 'backlink comment contains clickable URL');
 assertSameValue(true, str_contains($backlink, '(`Task`)'), 'backlink comment contains ticket type label');
 
+// 11. GithubAppClient::formatApiError (extracts 422 errors[] details)
+assertSameValue(
+    'Validation Failed: No commits between main and task/lt-89-test',
+    GithubAppClient::formatApiError([
+        'message' => 'Validation Failed',
+        'errors' => [['resource' => 'PullRequest', 'code' => 'custom', 'message' => 'No commits between main and task/lt-89-test']],
+    ]),
+    'formats GitHub 422 custom error message'
+);
+assertSameValue(
+    'Validation Failed: head invalid',
+    GithubAppClient::formatApiError([
+        'message' => 'Validation Failed',
+        'errors' => [['resource' => 'PullRequest', 'field' => 'head', 'code' => 'invalid']],
+    ]),
+    'formats GitHub 422 field/code error when message is omitted'
+);
+
 if ($failed > 0) {
     fwrite(STDERR, sprintf("\nFAILED: %d passed, %d failed\n", $passed, $failed));
     exit(1);

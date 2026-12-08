@@ -473,7 +473,7 @@ class GithubUserClient
         $decoded = $body !== '' ? json_decode($body, true) : [];
 
         if ($status < 200 || $status >= 300) {
-            $msg = is_array($decoded) && isset($decoded['message']) ? (string) $decoded['message'] : $body;
+            $msg = GithubAppClient::formatApiError($decoded, $body);
             throw new RuntimeException(sprintf('GitHub API HTTP %d: %s', $status, $msg));
         }
 
