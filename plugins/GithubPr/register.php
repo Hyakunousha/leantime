@@ -7,10 +7,13 @@ use Illuminate\Support\Facades\Log;
 use Leantime\Core\Events\EventDispatcher;
 use Leantime\Domain\Tickets\Repositories\Tickets as TicketRepository;
 use Leantime\Plugins\GithubPr\Controllers\TicketPanel;
+use Leantime\Plugins\GithubPr\Repositories\PrRepository;
 use Leantime\Plugins\GithubPr\Repositories\ProjectRepoRepository;
+use Leantime\Plugins\GithubPr\Repositories\UserTokenRepository;
 use Leantime\Plugins\GithubPr\Repositories\WebhookDeliveryRepository;
 use Leantime\Plugins\GithubPr\Services\GithubAppClient;
 use Leantime\Plugins\GithubPr\Services\GithubAppConfig;
+use Leantime\Plugins\GithubPr\Services\GithubUserClient;
 
 // 1. Exempt public webhook route from session authentication (HMAC-SHA256 verified inside Webhook controller)
 EventDispatcher::add_filter_listener(
@@ -24,7 +27,7 @@ EventDispatcher::add_filter_listener(
     }
 );
 
-// 2. Exempt webhook & future OAuth callback paths from browser origin checks
+// 2. Exempt webhook & OAuth callback paths from browser origin checks
 EventDispatcher::add_filter_listener(
     'leantime.core.middleware.verifyrequestorigin.isExemptPath.csrfOriginExemptPaths',
     function (array $exemptPaths): array {
@@ -119,7 +122,84 @@ EventDispatcher::add_event_listener(
     }
 );
 
-// 6. Daily cron cleanup: prune webhook delivery deduplication rows older than 30 days
+// 6. Inject GitHub OAuth tab button & content into User Profile Settings (`users/editOwn`)
+EventDispatcher::add_event_listener(
+    'leantime.domain.users.templates.editOwn.tabs',
+    function (): void {
+        try {
+            echo app('view')->make('githubpr::userProfileTabLink')->render();
+        } catch (\Throwable $e) {
+            Log::error('GithubPr: failed to render user profile tab link', ['error' => $e->getMessage()]);
+        }
+    }
+);
+
+EventDispatcher::add_event_listener(
+    'leantime.domain.users.templates.editOwn.tabsContent',
+    function (): void {
+        try {
+            $userId = (int) session('userdata.id');
+            if ($userId <= 0) {
+                return;
+            }
+
+            /** @var UserTokenRepository $userTokenRepo */
+            $userTokenRepo = app()->make(UserTokenRepository::class);
+            /** @var GithubUserClient $userClient */
+            $userClient = app()->make(GithubUserClient::class);
+
+            echo app('view')->make('githubpr::userProfileTabContent', [
+                'connection' => $userTokenRepo->getConnectionSummary($userId),
+                'isOAuthConfigured' => $userClient->isOAuthConfigured(),
+            ])->render();
+        } catch (\Throwable $e) {
+            Log::error('GithubPr: failed to render user profile tab content', ['error' => $e->getMessage()]);
+        }
+    }
+);
+
+// 7. Inject batched Kanban card PR badges (1 single JOIN query per board load, covers all cards with or without due dates)
+EventDispatcher::add_event_listener(
+    'leantime.*.beforeBodyClose',
+    function (): void {
+        try {
+            $path = strtolower((string) request()->path());
+            if (! str_contains($path, 'tickets/showkanban')) {
+                return;
+            }
+
+            $projectId = (int) session('currentProject', 0);
+            if ($projectId <= 0) {
+                return;
+            }
+
+            /** @var PrRepository $prRepo */
+            $prRepo = app()->make(PrRepository::class);
+            $grouped = $prRepo->getByProject($projectId);
+            if ($grouped === []) {
+                return;
+            }
+
+            $badgesByTicket = [];
+            foreach ($grouped as $ticketId => $prs) {
+                $summary = PrRepository::summarizeForKanbanBadge($prs);
+                if ($summary !== null) {
+                    $badgesByTicket[(string) $ticketId] = $summary;
+                }
+            }
+
+            if ($badgesByTicket !== []) {
+                echo app('view')->make('githubpr::kanbanBadgesScript', [
+                    'badgesByTicket' => $badgesByTicket,
+                ])->render();
+            }
+        } catch (\Throwable $e) {
+            Log::error('GithubPr: failed to render Kanban PR badges', ['error' => $e->getMessage()]);
+        }
+    }
+);
+
+// 8. Daily cron cleanup: prune webhook delivery deduplication rows older than 30 days
 EventDispatcher::add_event_listener(
     'leantime.core.console.consolekernel.schedule.cron',
     function (array $params): void {

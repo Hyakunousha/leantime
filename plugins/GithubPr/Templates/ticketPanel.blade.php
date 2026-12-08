@@ -4,7 +4,13 @@
     $baseUrl = defined('BASE_URL') ? (string) BASE_URL : '';
     $panelId = 'githubpr-ticket-panel-'.$ticketId;
     $linkInputId = 'githubpr-link-url-'.$ticketId;
-    $gitCmd = 'git checkout -b '.$suggestedBranch;
+    $branchBoxId = 'githubpr-branch-box-'.$ticketId;
+    $branchRepoId = 'githubpr-branch-repo-'.$ticketId;
+    $branchBaseId = 'githubpr-branch-base-'.$ticketId;
+    $branchNameId = 'githubpr-branch-name-'.$ticketId;
+    $gitCmd = ! empty($branches)
+        ? 'git fetch origin && git checkout '.$branches[0]['branch_name']
+        : 'git checkout -b '.$suggestedBranch;
 
     $stateStyleMap = [
         'draft' => 'background:#6b7280;color:#fff;',
@@ -25,9 +31,9 @@
     ];
 @endphp
 
-{{-- NOTE: Rendered inside ticketDetails.blade.php which sits inside an outer <form>. Never use nested <form> tags here. --}}
+{{-- Rendered inside ticketDetails.blade.php (outer form). Zero nested forms allowed here: use HTMX attributes only. --}}
 <div id="{{ $panelId }}" class="githubpr-panel" style="margin-top:16px; border:1px solid var(--main-border-color, #e5e7eb); border-radius:6px; padding:12px; background:var(--secondary-background, #fff);">
-    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:6px;">
         <strong style="font-size:13px;">
             <i class="fa-brands fa-github" style="margin-right:4px;"></i> GitHub
         </strong>
@@ -54,6 +60,25 @@
                 <i class="fa fa-code-pull-request"></i> Create PR on GitHub
             </a>
 
+            @if ($isOAuthConfigured)
+                @if ($canCreateBranch)
+                    <button type="button"
+                            class="btn btn-outline btn-sm"
+                            style="font-size:12px; padding:4px 8px;"
+                            onclick="var el = document.getElementById('{{ $branchBoxId }}'); if (el) { el.style.display = el.style.display === 'none' ? 'block' : 'none'; }">
+                        <i class="fa fa-code-branch"></i> Create Branch
+                    </button>
+                @else
+                    <button type="button"
+                            class="btn btn-outline btn-sm"
+                            disabled="disabled"
+                            style="font-size:12px; padding:4px 8px; opacity:0.6; cursor:not-allowed;"
+                            title="{{ $userGithub === null ? 'Connect your GitHub account in Profile Settings to create remote branches' : 'You do not have write permission on any bound repository' }}">
+                        <i class="fa fa-code-branch"></i> Create Branch
+                    </button>
+                @endif
+            @endif
+
             @if ($searchPrsUrl !== null)
                 <a href="{{ $searchPrsUrl }}"
                    target="_blank"
@@ -64,6 +89,39 @@
                 </a>
             @endif
         </div>
+
+        @if ($isOAuthConfigured && $canCreateBranch)
+            <div id="{{ $branchBoxId }}" style="display:none; border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:8px; margin-bottom:10px; font-size:12px; background:rgba(0,0,0,0.02);">
+                <div style="margin-bottom:6px;">
+                    <label for="{{ $branchRepoId }}" style="font-size:11px; display:block; margin-bottom:2px;">Repository</label>
+                    <select id="{{ $branchRepoId }}" name="branch_repo" style="width:100%; font-size:12px; padding:3px 6px; margin:0;"
+                            onchange="var opt = this.options[this.selectedIndex]; if (opt && opt.dataset.base) { document.getElementById('{{ $branchBaseId }}').value = opt.dataset.base; }">
+                        @foreach ($projectRepos as $r)
+                            <option value="{{ $r['repo_full_name'] }}" data-base="{{ $r['default_branch'] }}">{{ $r['repo_full_name'] }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div style="display:flex; gap:6px; margin-bottom:6px;">
+                    <div style="flex:0 0 38%;">
+                        <label for="{{ $branchBaseId }}" style="font-size:11px; display:block; margin-bottom:2px;">Base</label>
+                        <input type="text" id="{{ $branchBaseId }}" name="branch_base" value="{{ $defaultRepo['default_branch'] }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                        <label for="{{ $branchNameId }}" style="font-size:11px; display:block; margin-bottom:2px;">New Branch</label>
+                        <input type="text" id="{{ $branchNameId }}" name="branch_name" value="{{ $suggestedBranch }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
+                    </div>
+                </div>
+                <button type="button"
+                        class="btn btn-primary btn-xs"
+                        style="font-size:11px; padding:3px 8px;"
+                        hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/branches"
+                        hx-include="#{{ $branchRepoId }}, #{{ $branchBaseId }}, #{{ $branchNameId }}"
+                        hx-target="#{{ $panelId }}"
+                        hx-swap="outerHTML">
+                    Create Remote Branch
+                </button>
+            </div>
+        @endif
 
         <div style="margin-bottom:10px; padding:6px 8px; border-radius:4px; background:rgba(0,0,0,0.03); font-size:11px;">
             <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
@@ -90,6 +148,10 @@
                     $stateStyle = $stateStyleMap[$pr['state']] ?? 'background:#6b7280;color:#fff;';
                     $reviewMeta = $reviewBadgeMap[$pr['review_state']] ?? $reviewBadgeMap['pending'];
                     $ciMeta = $ciBadgeMap[$pr['ci_state']] ?? $ciBadgeMap['unknown'];
+                    $mergeGuard = $pr['_merge_guard'] ?? ['allowed' => false, 'reason' => 'Unavailable'];
+                    $canWrite = ! empty($pr['_can_write']);
+                    $isOpenOrDraft = $pr['state'] === 'open' || $pr['state'] === 'draft';
+                    $mergeSelectId = 'githubpr-merge-method-'.$ticketId.'-'.$pr['id'];
                 @endphp
                 <div style="border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:8px; font-size:12px;">
                     <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:6px; margin-bottom:4px;">
@@ -125,7 +187,7 @@
                             <span style="{{ $ciMeta['style'] }}">{{ $ciMeta['label'] }}</span>
                         @endif
 
-                        @if ($pr['state'] === 'open' || $pr['state'] === 'draft')
+                        @if ($isOpenOrDraft)
                             @if ($pr['mergeable'] === false)
                                 <span style="color:#b91c1c; font-weight:600;">Merge Conflict</span>
                             @elseif ($pr['mergeable'] === null)
@@ -147,6 +209,58 @@
                         </div>
                     @endif
 
+                    @if ($isOpenOrDraft && $isOAuthConfigured)
+                        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
+                            @if ($mergeGuard['allowed'])
+                                <select id="{{ $mergeSelectId }}" name="merge_method" style="font-size:11px; padding:2px 4px; margin:0; width:auto;">
+                                    <option value="squash">Squash</option>
+                                    <option value="merge">Merge</option>
+                                    <option value="rebase">Rebase</option>
+                                </select>
+                                <button type="button"
+                                        class="btn btn-xs btn-primary"
+                                        style="font-size:11px; padding:2px 7px; background:#7c3aed; border-color:#7c3aed;"
+                                        hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs/{{ $pr['id'] }}/merge"
+                                        hx-include="#{{ $mergeSelectId }}"
+                                        hx-confirm="Merge {{ $pr['repo_full_name'] }}#{{ $pr['pr_number'] }} using your GitHub account (@{{ $userGithub['github_login'] }})?"
+                                        hx-target="#{{ $panelId }}"
+                                        hx-swap="outerHTML">
+                                    Merge PR
+                                </button>
+                            @else
+                                <button type="button"
+                                        class="btn btn-xs btn-outline"
+                                        disabled="disabled"
+                                        style="font-size:11px; padding:2px 7px; opacity:0.55; cursor:not-allowed;"
+                                        title="{{ $mergeGuard['reason'] }}">
+                                    Merge PR
+                                </button>
+                            @endif
+
+                            @if ($canWrite)
+                                <button type="button"
+                                        class="btn btn-xs btn-outline"
+                                        style="font-size:11px; padding:2px 6px;"
+                                        hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs/{{ $pr['id'] }}/draft"
+                                        hx-vals='{"draft": {{ $pr['state'] === 'draft' ? '0' : '1' }}}'
+                                        hx-target="#{{ $panelId }}"
+                                        hx-swap="outerHTML">
+                                    {{ $pr['state'] === 'draft' ? 'Ready for Review' : 'Convert to Draft' }}
+                                </button>
+
+                                <button type="button"
+                                        class="btn btn-xs btn-outline"
+                                        style="font-size:11px; padding:2px 6px; color:#b91c1c;"
+                                        hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs/{{ $pr['id'] }}/close"
+                                        hx-confirm="Close {{ $pr['repo_full_name'] }}#{{ $pr['pr_number'] }} on GitHub?"
+                                        hx-target="#{{ $panelId }}"
+                                        hx-swap="outerHTML">
+                                    Close PR
+                                </button>
+                            @endif
+                        </div>
+                    @endif
+
                     <div style="display:flex; gap:6px; align-items:center;">
                         @if ($isAppConfigured)
                             <button type="button"
@@ -160,7 +274,7 @@
                         @endif
                         <button type="button"
                                 class="btn btn-xs btn-outline"
-                                style="font-size:11px; padding:2px 6px; color:#b91c1c;"
+                                style="font-size:11px; padding:2px 6px; color:#6b7280;"
                                 hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs/{{ $pr['id'] }}/unlink"
                                 hx-confirm="Unlink this PR from LT-{{ $ticketId }}?"
                                 hx-target="#{{ $panelId }}"
@@ -178,7 +292,7 @@
     @endif
 
     @if ($isAppConfigured)
-        <div style="display:flex; gap:6px; align-items:center;">
+        <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px;">
             <input type="url"
                    id="{{ $linkInputId }}"
                    name="pr_url"
@@ -193,6 +307,17 @@
                     hx-swap="outerHTML">
                 Link PR
             </button>
+        </div>
+    @endif
+
+    @if ($isOAuthConfigured)
+        <div style="font-size:11px; color:#6b7280; border-top:1px solid rgba(0,0,0,0.06); padding-top:6px;">
+            @if ($userGithub !== null)
+                Connected as <code>&#64;{{ $userGithub['github_login'] }}</code> &middot;
+                <a href="{{ $baseUrl }}/users/editOwn#githubpr">Manage</a>
+            @else
+                <a href="{{ $baseUrl }}/users/editOwn#githubpr">Connect GitHub</a> to create remote branches or merge PRs.
+            @endif
         </div>
     @endif
 </div>

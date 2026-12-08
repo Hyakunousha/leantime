@@ -9,7 +9,9 @@ use Leantime\Domain\Projects\Services\Projects as ProjectService;
 use Leantime\Plugins\GithubPr\Repositories\BranchRepository;
 use Leantime\Plugins\GithubPr\Repositories\PrRepository;
 use Leantime\Plugins\GithubPr\Repositories\ProjectRepoRepository;
+use Leantime\Plugins\GithubPr\Repositories\UserTokenRepository;
 use Leantime\Plugins\GithubPr\Services\GithubAppConfig;
+use Leantime\Plugins\GithubPr\Services\GithubUserClient;
 use Leantime\Plugins\GithubPr\Services\PrSyncService;
 use Leantime\Plugins\GithubPr\Services\ReferenceParser;
 use Leantime\Plugins\GithubPr\Services\TicketStatusService;
@@ -17,6 +19,10 @@ use RuntimeException;
 
 /**
  * HTMX controller serving the Task Detail Page GitHub Development panel.
+ *
+ * Read/sync operations use the Organization GitHub App token.
+ * Write operations (Create Branch, Merge PR, Draft/Ready, Close PR) ALWAYS use the
+ * acting user's own GitHub OAuth token so GitHub enforces real repository permissions.
  */
 class TicketPanel
 {
@@ -25,6 +31,8 @@ class TicketPanel
         private readonly ProjectRepoRepository $projectRepoRepo,
         private readonly BranchRepository $branchRepo,
         private readonly PrRepository $prRepo,
+        private readonly UserTokenRepository $userTokenRepo,
+        private readonly GithubUserClient $userClient,
         private readonly PrSyncService $syncService,
         private readonly TicketStatusService $statusService,
         private readonly ProjectService $projectService,
@@ -33,6 +41,41 @@ class TicketPanel
     public function show(int $ticketId): Response
     {
         return $this->renderPanelResponse($ticketId);
+    }
+
+    public function createBranch(Request $request, int $ticketId): Response
+    {
+        $ticket = $this->authorizeTicket($ticketId);
+        if ($ticket === null) {
+            return new Response('Forbidden', 403);
+        }
+
+        $userId = (int) session('userdata.id');
+        $repo = trim((string) $request->input('branch_repo', ''));
+        $baseBranch = trim((string) $request->input('branch_base', 'main')) ?: 'main';
+        $branchName = trim((string) $request->input('branch_name', ''));
+
+        $binding = $this->projectRepoRepo->findByProjectAndRepo($ticket['projectId'], $repo);
+        if ($binding === null) {
+            return $this->renderPanelResponse($ticketId, 'Selected repository is not bound to this project.', 'error');
+        }
+
+        if ($branchName === '' || ! preg_match('/^[A-Za-z0-9._\/-]+$/', $branchName) || str_contains($branchName, '..')) {
+            return $this->renderPanelResponse($ticketId, 'Invalid branch name. Use letters, numbers, -, _, /, or . only.', 'error');
+        }
+
+        try {
+            $this->userClient->createBranch($userId, $repo, $baseBranch, $branchName);
+            $this->branchRepo->upsert($ticketId, $repo, $branchName, $baseBranch, $userId);
+
+            return $this->renderPanelResponse(
+                $ticketId,
+                sprintf('Created remote branch "%s" from "%s" in %s.', $branchName, $baseBranch, $repo),
+                'success'
+            );
+        } catch (RuntimeException $e) {
+            return $this->renderPanelResponse($ticketId, 'Create branch failed: '.$e->getMessage(), 'error');
+        }
     }
 
     public function linkPr(Request $request, int $ticketId): Response
@@ -78,12 +121,110 @@ class TicketPanel
             return $this->renderPanelResponse($ticketId, 'GitHub App is not configured.', 'error');
         }
 
+        $userId = (int) session('userdata.id');
+        $this->userClient->forgetRepoPermissionCache($userId, (string) $row['repo_full_name']);
+
         try {
             $this->syncService->refreshPullRequest((string) $row['repo_full_name'], (int) $row['pr_number']);
 
             return $this->renderPanelResponse($ticketId, sprintf('Refreshed %s#%d.', $row['repo_full_name'], $row['pr_number']), 'success');
         } catch (RuntimeException $e) {
             return $this->renderPanelResponse($ticketId, 'Refresh failed: '.$e->getMessage(), 'error');
+        }
+    }
+
+    public function mergePr(Request $request, int $ticketId, int $prRowId): Response
+    {
+        $ticket = $this->authorizeTicket($ticketId);
+        if ($ticket === null) {
+            return new Response('Forbidden', 403);
+        }
+
+        $row = $this->prRepo->findById($prRowId);
+        if ($row === null || $row['ticket_id'] !== $ticketId) {
+            return $this->renderPanelResponse($ticketId, 'Linked PR not found.', 'error');
+        }
+
+        $userId = (int) session('userdata.id');
+        $repo = (string) $row['repo_full_name'];
+        $prNumber = (int) $row['pr_number'];
+        $mergeMethod = (string) $request->input('merge_method', 'squash');
+
+        try {
+            $this->userClient->mergePullRequest($userId, $repo, $prNumber, $mergeMethod);
+
+            if ($this->config->isAppConfigured()) {
+                $snapshot = $this->syncService->refreshPullRequest($repo, $prNumber);
+                $this->statusService->handlePrLifecycleEvent($ticketId, $repo, 'merged', $snapshot);
+            }
+
+            return $this->renderPanelResponse($ticketId, sprintf('Merged %s#%d (%s).', $repo, $prNumber, $mergeMethod), 'success');
+        } catch (RuntimeException $e) {
+            return $this->renderPanelResponse($ticketId, 'Merge failed: '.$e->getMessage(), 'error');
+        }
+    }
+
+    public function toggleDraft(Request $request, int $ticketId, int $prRowId): Response
+    {
+        $ticket = $this->authorizeTicket($ticketId);
+        if ($ticket === null) {
+            return new Response('Forbidden', 403);
+        }
+
+        $row = $this->prRepo->findById($prRowId);
+        if ($row === null || $row['ticket_id'] !== $ticketId) {
+            return $this->renderPanelResponse($ticketId, 'Linked PR not found.', 'error');
+        }
+
+        $userId = (int) session('userdata.id');
+        $repo = (string) $row['repo_full_name'];
+        $prNumber = (int) $row['pr_number'];
+        $targetDraft = $request->boolean('draft');
+
+        try {
+            $this->userClient->setDraftState($userId, $repo, $prNumber, $targetDraft);
+
+            if ($this->config->isAppConfigured()) {
+                $snapshot = $this->syncService->refreshPullRequest($repo, $prNumber);
+                if (! $targetDraft) {
+                    $this->statusService->handlePrLifecycleEvent($ticketId, $repo, 'ready_for_review', $snapshot);
+                }
+            }
+
+            $label = $targetDraft ? 'converted to Draft' : 'marked Ready for Review';
+
+            return $this->renderPanelResponse($ticketId, sprintf('%s#%d %s.', $repo, $prNumber, $label), 'success');
+        } catch (RuntimeException $e) {
+            return $this->renderPanelResponse($ticketId, 'Failed to update draft state: '.$e->getMessage(), 'error');
+        }
+    }
+
+    public function closePr(int $ticketId, int $prRowId): Response
+    {
+        $ticket = $this->authorizeTicket($ticketId);
+        if ($ticket === null) {
+            return new Response('Forbidden', 403);
+        }
+
+        $row = $this->prRepo->findById($prRowId);
+        if ($row === null || $row['ticket_id'] !== $ticketId) {
+            return $this->renderPanelResponse($ticketId, 'Linked PR not found.', 'error');
+        }
+
+        $userId = (int) session('userdata.id');
+        $repo = (string) $row['repo_full_name'];
+        $prNumber = (int) $row['pr_number'];
+
+        try {
+            $this->userClient->setPullRequestState($userId, $repo, $prNumber, 'closed');
+
+            if ($this->config->isAppConfigured()) {
+                $this->syncService->refreshPullRequest($repo, $prNumber);
+            }
+
+            return $this->renderPanelResponse($ticketId, sprintf('Closed %s#%d.', $repo, $prNumber), 'success');
+        } catch (RuntimeException $e) {
+            return $this->renderPanelResponse($ticketId, 'Failed to close PR: '.$e->getMessage(), 'error');
         }
     }
 
@@ -118,15 +259,56 @@ class TicketPanel
                 'searchPrsUrl' => null,
                 'suggestedBranch' => '',
                 'isAppConfigured' => $this->config->isAppConfigured(),
+                'isOAuthConfigured' => $this->userClient->isOAuthConfigured(),
+                'userGithub' => null,
+                'canCreateBranch' => false,
                 'flashMessage' => $flashMessage,
                 'flashType' => $flashType,
             ];
         }
 
+        $userId = (int) session('userdata.id');
+        $userGithub = $userId > 0 ? $this->userTokenRepo->getConnectionSummary($userId) : null;
+        $isUserConnected = $userGithub !== null;
+
         $projectRepos = $this->projectRepoRepo->getByProject($ticket['projectId']);
         $defaultRepo = $projectRepos[0] ?? null;
         $branches = $this->branchRepo->getActiveByTicket($ticketId);
         $prs = $this->prRepo->getByTicket($ticketId);
+
+        // Fetch cached user permissions once per distinct repository in this ticket view.
+        $repoPermMap = [];
+        if ($isUserConnected && $userId > 0) {
+            $distinctRepos = [];
+            foreach ($projectRepos as $r) {
+                $distinctRepos[(string) $r['repo_full_name']] = true;
+            }
+            foreach ($prs as $pr) {
+                $distinctRepos[(string) $pr['repo_full_name']] = true;
+            }
+            foreach (array_keys($distinctRepos) as $repoName) {
+                $repoPermMap[$repoName] = $this->userClient->getUserRepoPermissions($userId, $repoName);
+            }
+        }
+
+        foreach ($prs as &$pr) {
+            $repoName = (string) $pr['repo_full_name'];
+            $perms = $repoPermMap[$repoName] ?? ['can_push' => false, 'can_merge' => false, 'accessible' => false];
+            $pr['_can_write'] = $isUserConnected && ! empty($perms['can_push']);
+            $pr['_merge_guard'] = GithubUserClient::evaluateMergeGuard($isUserConnected, $perms, $pr);
+        }
+        unset($pr);
+
+        $canCreateBranch = false;
+        if ($isUserConnected && $defaultRepo !== null) {
+            foreach ($projectRepos as $r) {
+                $perms = $repoPermMap[(string) $r['repo_full_name']] ?? [];
+                if (! empty($perms['can_push'])) {
+                    $canCreateBranch = true;
+                    break;
+                }
+            }
+        }
 
         $branchTemplate = (string) ($defaultRepo['branch_template'] ?? 'lt-{id}-{slug}');
         $suggestedBranch = ReferenceParser::buildBranchName($ticketId, $ticket['headline'], $branchTemplate);
@@ -164,6 +346,9 @@ class TicketPanel
             'searchPrsUrl' => $searchPrsUrl,
             'suggestedBranch' => $suggestedBranch,
             'isAppConfigured' => $this->config->isAppConfigured(),
+            'isOAuthConfigured' => $this->userClient->isOAuthConfigured(),
+            'userGithub' => $userGithub,
+            'canCreateBranch' => $canCreateBranch,
             'flashMessage' => $flashMessage,
             'flashType' => $flashType,
         ];

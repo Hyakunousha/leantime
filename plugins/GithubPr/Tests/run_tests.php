@@ -13,11 +13,15 @@ declare(strict_types=1);
 require_once __DIR__.'/../Services/GithubAppConfig.php';
 require_once __DIR__.'/../Services/ReferenceParser.php';
 require_once __DIR__.'/../Services/GithubAppClient.php';
+require_once __DIR__.'/../Services/GithubUserClient.php';
 require_once __DIR__.'/../Services/TicketStatusService.php';
 require_once __DIR__.'/../Services/PrSyncService.php';
+require_once __DIR__.'/../Repositories/PrRepository.php';
 
+use Leantime\Plugins\GithubPr\Repositories\PrRepository;
 use Leantime\Plugins\GithubPr\Services\GithubAppClient;
 use Leantime\Plugins\GithubPr\Services\GithubAppConfig;
+use Leantime\Plugins\GithubPr\Services\GithubUserClient;
 use Leantime\Plugins\GithubPr\Services\PrSyncService;
 use Leantime\Plugins\GithubPr\Services\ReferenceParser;
 use Leantime\Plugins\GithubPr\Services\TicketStatusService;
@@ -182,6 +186,67 @@ assertSameValue(
     TicketStatusService::resolveTargetStatus('ready_for_review', $autoCfg, [['state' => 'open']]),
     'transitions on ready_for_review'
 );
+
+// 7. GithubUserClient::evaluateMergeGuard (permission + branch protection enforcement)
+$cleanPr = [
+    'repo_full_name' => 'Hyakunousha/h-musubi',
+    'state' => 'open',
+    'review_state' => 'approved',
+    'ci_state' => 'success',
+    'mergeable' => true,
+    'mergeable_state' => 'clean',
+];
+$noPerm = ['can_push' => false, 'can_merge' => false];
+$hasPerm = ['can_push' => true, 'can_merge' => true];
+
+$gUnconnected = GithubUserClient::evaluateMergeGuard(false, $noPerm, $cleanPr);
+assertSameValue(false, $gUnconnected['allowed'], 'blocks merge when user has not connected GitHub');
+
+$gNoPerm = GithubUserClient::evaluateMergeGuard(true, $noPerm, $cleanPr);
+assertSameValue(false, $gNoPerm['allowed'], 'blocks merge when connected user lacks repo write/merge permission');
+assertSameValue(true, str_contains((string) $gNoPerm['reason'], 'Hyakunousha/h-musubi'), 'no-perm reason names the repo');
+
+$gDraft = GithubUserClient::evaluateMergeGuard(true, $hasPerm, array_merge($cleanPr, ['state' => 'draft']));
+assertSameValue(false, $gDraft['allowed'], 'blocks merge on draft PR');
+
+$gConflict = GithubUserClient::evaluateMergeGuard(true, $hasPerm, array_merge($cleanPr, ['mergeable' => false]));
+assertSameValue(false, $gConflict['allowed'], 'blocks merge when merge conflict exists');
+
+$gChanges = GithubUserClient::evaluateMergeGuard(true, $hasPerm, array_merge($cleanPr, ['review_state' => 'changes_requested']));
+assertSameValue(false, $gChanges['allowed'], 'blocks merge when reviewer requested changes');
+
+$gProtected = GithubUserClient::evaluateMergeGuard(true, $hasPerm, array_merge($cleanPr, ['mergeable_state' => 'blocked']));
+assertSameValue(false, $gProtected['allowed'], 'blocks merge when branch protection blocks PR');
+
+$gCiFail = GithubUserClient::evaluateMergeGuard(true, $hasPerm, array_merge($cleanPr, ['ci_state' => 'failure']));
+assertSameValue(false, $gCiFail['allowed'], 'blocks merge when CI checks fail');
+
+$gAllowed = GithubUserClient::evaluateMergeGuard(true, $hasPerm, $cleanPr);
+assertSameValue(true, $gAllowed['allowed'], 'allows merge when connected with permission and clean PR');
+assertSameValue(null, $gAllowed['reason'], 'clean merge guard has null reason');
+
+// 8. PrRepository::summarizeForKanbanBadge
+assertSameValue(null, PrRepository::summarizeForKanbanBadge([]), 'empty PR list yields null Kanban badge');
+
+$bApproved = PrRepository::summarizeForKanbanBadge([
+    ['pr_number' => 305, 'state' => 'open', 'review_state' => 'approved', 'ci_state' => 'success', 'mergeable' => true, 'url' => 'https://github.com/Hyakunousha/h-musubi/pull/305'],
+]);
+assertSameValue('PR #305 · Approved', $bApproved['label'] ?? null, 'single approved PR Kanban badge');
+assertSameValue('approved', $bApproved['tone'] ?? null, 'single approved PR Kanban badge tone');
+
+$bMultiPartial = PrRepository::summarizeForKanbanBadge([
+    ['pr_number' => 10, 'state' => 'merged', 'review_state' => 'approved', 'ci_state' => 'success', 'mergeable' => true, 'url' => 'https://github.com/a/b/pull/10'],
+    ['pr_number' => 11, 'state' => 'open', 'review_state' => 'pending', 'ci_state' => 'failure', 'mergeable' => true, 'url' => 'https://github.com/a/b/pull/11'],
+]);
+assertSameValue('1/2 PRs Merged', $bMultiPartial['label'] ?? null, 'multi-PR partial merge count label');
+assertSameValue('warning', $bMultiPartial['tone'] ?? null, 'multi-PR warning tone when open PR has failing CI');
+
+$bMultiDone = PrRepository::summarizeForKanbanBadge([
+    ['pr_number' => 10, 'state' => 'merged', 'url' => 'https://github.com/a/b/pull/10'],
+    ['pr_number' => 11, 'state' => 'merged', 'url' => 'https://github.com/a/b/pull/11'],
+]);
+assertSameValue('2/2 PRs Merged', $bMultiDone['label'] ?? null, 'multi-PR all merged label');
+assertSameValue('merged', $bMultiDone['tone'] ?? null, 'multi-PR all merged tone');
 
 if ($failed > 0) {
     fwrite(STDERR, sprintf("\nFAILED: %d passed, %d failed\n", $passed, $failed));

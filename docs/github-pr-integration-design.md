@@ -1,6 +1,6 @@
 # Leantime × GitHub PR Integration Design
 
-> **Status:** Complete Engineering Design (Phase 1 Implemented)  
+> **Status:** Complete Engineering Design (Phase 1–3 Implemented)  
 > **Target Repo:** `Hyakunousha/leantime` (Source: `plugins/GithubPr/`, baked into runtime `/var/www/html/app/Plugins/GithubPr`)  
 > **Deployment:** Self-hosted Docker Compose on Lightsail (`leantime.joseph-yin.com`) via `ghcr.io/hyakunousha/leantime`
 
@@ -451,21 +451,21 @@ ENTRYPOINT ["/sbin/tini", "--", "/start-with-plugins.sh"]
 ## 10. Implementation Roadmap
 
 ### Phase 1 — Core Loop (MVP, ~1–1.5 days)
-- [ ] Plugin skeleton (`app/Plugins/GithubPr`), `install()` DB migration, Admin settings, native RS256 JWT + cached Installation Token client.
-- [ ] Project Settings **GitHub** tab: bind private org repos, default base branch, and dynamic project status mapping UI.
-- [ ] Task Detail panel (`beforeEndRightColumn`, zero nested `<form>`): **One-click Jump to Create PR** (pre-filled title/body) + **Link Existing PR** + **PR Status Cards** (state, reviewers, CI, diff stats, Refresh).
-- [ ] Webhook endpoint (`POST /webhook/githubpr`) with `publicActions` + `csrfOriginExemptPaths`, HMAC verification, delivery deduplication, and sessionless `LT-<id>` auto-linking & status sync.
-- [ ] CI/CD & Lightsail switch: add `Dockerfile.ghcr`, `.docker/start-with-plugins.sh`, `.github/workflows/build-ghcr.yml` (`ghcr.io/hyakunousha/leantime`), and update `leantime-lightsail/docker-compose.yml` to pull from GHCR.
+- [x] Plugin skeleton (`plugins/GithubPr`), `install()` DB migration, native RS256 JWT + cached Installation Token client.
+- [x] Project Settings **GitHub** tab: bind private org repos, default base branch, and dynamic project status mapping UI.
+- [x] Task Detail panel (`beforeEndRightColumn`, zero nested `<form>`): **One-click Jump to Create PR** (pre-filled title/body) + **Link Existing PR** + **PR Status Cards** (state, reviewers, CI, diff stats, Refresh).
+- [x] Webhook endpoint (`POST /webhook/githubpr`) with `publicActions` + `csrfOriginExemptPaths`, HMAC verification, delivery deduplication, and sessionless `LT-<id>` auto-linking & status sync.
+- [x] CI/CD & Lightsail switch: add `Dockerfile.ghcr`, `.docker/start-with-plugins.sh`, `.github/workflows/build-ghcr.yml` (`ghcr.io/hyakunousha/leantime`), and update `leantime-lightsail/docker-compose.yml` to pull from GHCR.
 
 ### Phase 2 — In-Page Write Actions & Status Automation (~1–1.5 days)
-- [ ] User Profile **Connect GitHub** (GitHub App User-to-Server OAuth + encrypted token storage & auto-refresh).
-- [ ] In-Task **Create Branch** modal (remote branch creation via user token + copyable `git checkout` command).
-- [ ] In-Task **Merge PR**, **Ready / Draft** (GraphQL), **Close PR** actions using user OAuth token + proactive repo-permission & branch-protection UI guards.
-- [ ] Per-project automatic Task status transitions (multi-PR aware, sessionless-safe) & optional activity comments.
+- [x] User Profile **Connect GitHub** (GitHub App User-to-Server OAuth + encrypted token storage & auto-refresh).
+- [x] In-Task **Create Branch** panel (remote branch creation via user token + copyable `git fetch && git checkout` command).
+- [x] In-Task **Merge PR**, **Ready / Draft** (GraphQL), **Close PR** actions using user OAuth token + proactive repo-permission & branch-protection UI guards.
+- [x] Per-project automatic Task status transitions (multi-PR aware, sessionless-safe) & optional activity comments.
 
 ### Phase 3 — Board Visibility & MCP (~0.5 day)
-- [ ] Kanban card PR status badges (batched query, zero N+1).
-- [ ] Add `get_ticket_prs` tool to `leantime-lightsail/mcp/server.py`.
+- [x] Kanban card PR status badges (single batched `JOIN` query per board, zero N+1, covers all cards with or without due dates).
+- [x] Add `GET /api/githubpr/tickets/{ticketId}/prs` endpoint and `get_ticket_prs` tool in `leantime-lightsail/mcp/server.py`.
 
 ---
 

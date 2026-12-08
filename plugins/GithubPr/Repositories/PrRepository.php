@@ -56,6 +56,97 @@ class PrRepository
     }
 
     /**
+     * Batch-load all linked PRs for a project in a single JOIN query (zero N+1 for Kanban).
+     *
+     * @return array<int, array<int, array<string, mixed>>>
+     */
+    public function getByProject(int $projectId): array
+    {
+        if ($projectId <= 0) {
+            return [];
+        }
+
+        $rows = $this->db->table('zp_github_prs as pr')
+            ->select('pr.*')
+            ->join('zp_tickets as t', 't.id', '=', 'pr.ticket_id')
+            ->where('t.projectId', $projectId)
+            ->orderByDesc('pr.updated_at')
+            ->get();
+
+        $grouped = [];
+        foreach ($rows as $row) {
+            $hydrated = $this->hydrate((array) $row);
+            $grouped[$hydrated['ticket_id']][] = $hydrated;
+        }
+
+        return $grouped;
+    }
+
+    /**
+     * Produce a compact Kanban badge summary (`label`, `tone`, `url`) for a ticket's PR list.
+     *
+     * @param  array<int, array<string, mixed>>  $prs
+     * @return array{label: string, tone: string, url: string}|null
+     */
+    public static function summarizeForKanbanBadge(array $prs): ?array
+    {
+        $count = count($prs);
+        if ($count === 0) {
+            return null;
+        }
+
+        if ($count === 1) {
+            $pr = $prs[0];
+            $num = (int) ($pr['pr_number'] ?? 0);
+            $state = (string) ($pr['state'] ?? 'open');
+            $review = (string) ($pr['review_state'] ?? 'pending');
+            $ci = (string) ($pr['ci_state'] ?? 'unknown');
+
+            if ($state === 'merged') {
+                return ['label' => sprintf('PR #%d · Merged', $num), 'tone' => 'merged', 'url' => (string) ($pr['url'] ?? '')];
+            }
+            if ($state === 'closed') {
+                return ['label' => sprintf('PR #%d · Closed', $num), 'tone' => 'closed', 'url' => (string) ($pr['url'] ?? '')];
+            }
+            if ($state === 'draft') {
+                return ['label' => sprintf('PR #%d · Draft', $num), 'tone' => 'draft', 'url' => (string) ($pr['url'] ?? '')];
+            }
+            if ($review === 'changes_requested' || $ci === 'failure' || ($pr['mergeable'] ?? null) === false) {
+                $detail = $review === 'changes_requested' ? 'Changes' : ($ci === 'failure' ? 'CI Failed' : 'Conflict');
+
+                return ['label' => sprintf('PR #%d · %s', $num, $detail), 'tone' => 'warning', 'url' => (string) ($pr['url'] ?? '')];
+            }
+            if ($review === 'approved') {
+                return ['label' => sprintf('PR #%d · Approved', $num), 'tone' => 'approved', 'url' => (string) ($pr['url'] ?? '')];
+            }
+
+            return ['label' => sprintf('PR #%d · Open', $num), 'tone' => 'open', 'url' => (string) ($pr['url'] ?? '')];
+        }
+
+        $merged = 0;
+        $hasIssue = false;
+        foreach ($prs as $pr) {
+            if (($pr['state'] ?? '') === 'merged') {
+                $merged++;
+            } elseif (
+                ($pr['review_state'] ?? '') === 'changes_requested'
+                || ($pr['ci_state'] ?? '') === 'failure'
+                || ($pr['mergeable'] ?? null) === false
+            ) {
+                $hasIssue = true;
+            }
+        }
+
+        if ($merged === $count) {
+            return ['label' => sprintf('%d/%d PRs Merged', $merged, $count), 'tone' => 'merged', 'url' => (string) ($prs[0]['url'] ?? '')];
+        }
+
+        $tone = $hasIssue ? 'warning' : 'open';
+
+        return ['label' => sprintf('%d/%d PRs Merged', $merged, $count), 'tone' => $tone, 'url' => (string) ($prs[0]['url'] ?? '')];
+    }
+
+    /**
      * @return array<int, array<string, mixed>>
      */
     public function getByRepoAndNumber(string $repoFullName, int $prNumber): array
