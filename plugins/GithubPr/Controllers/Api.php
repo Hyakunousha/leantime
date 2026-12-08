@@ -7,6 +7,8 @@ use Leantime\Domain\Auth\Models\Roles;
 use Leantime\Domain\Projects\Services\Projects as ProjectService;
 use Leantime\Plugins\GithubPr\Repositories\BranchRepository;
 use Leantime\Plugins\GithubPr\Repositories\PrRepository;
+use Leantime\Plugins\GithubPr\Repositories\ProjectRepoRepository;
+use Leantime\Plugins\GithubPr\Services\ReferenceParser;
 use Leantime\Plugins\GithubPr\Services\TicketStatusService;
 
 /**
@@ -17,6 +19,7 @@ class Api
 {
     public function __construct(
         private readonly TicketStatusService $statusService,
+        private readonly ProjectRepoRepository $projectRepoRepo,
         private readonly PrRepository $prRepo,
         private readonly BranchRepository $branchRepo,
         private readonly ProjectService $projectService,
@@ -40,9 +43,24 @@ class Api
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
+        $boundRepos = $this->projectRepoRepo->getByProject($ticket['projectId']);
+        $defaultRepo = $boundRepos[0] ?? null;
+        $branchTemplate = (string) ($defaultRepo['branch_template'] ?? 'lt-{id}-{slug}');
+
         return response()->json([
             'ticket_id' => $ticketId,
             'project_id' => $ticket['projectId'],
+            'default_repo' => $defaultRepo !== null ? (string) $defaultRepo['repo_full_name'] : null,
+            'default_branch' => $defaultRepo !== null ? (string) $defaultRepo['default_branch'] : null,
+            'suggested_branch' => ReferenceParser::buildBranchName($ticketId, $ticket['headline'], $branchTemplate),
+            'bound_repos' => array_map(
+                fn (array $r) => [
+                    'repo_full_name' => (string) $r['repo_full_name'],
+                    'default_branch' => (string) $r['default_branch'],
+                    'is_default' => (bool) $r['is_default'],
+                ],
+                $boundRepos
+            ),
             'prs' => $this->prRepo->getByTicket($ticketId),
             'branches' => $this->branchRepo->getActiveByTicket($ticketId),
         ]);

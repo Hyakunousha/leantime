@@ -177,4 +177,30 @@ class ReferenceParser
 
         return sprintf('%s/%s/pulls?%s', $webBase, $repoFullName, $query);
     }
+
+    /**
+     * Build a ready-to-paste AI IDE prompt (Cursor / Antigravity / Claude Code)
+     * that drives the Leantime MCP -> git checkout -> PR creation workflow.
+     */
+    public static function buildAiWorkPrompt(
+        int $ticketId,
+        string $repoFullName,
+        string $baseBranch,
+        string $branchName,
+        string $leantimeBaseUrl,
+    ): string {
+        $taskUrl = rtrim($leantimeBaseUrl, '/').'/#/tickets/showTicket/'.$ticketId;
+
+        return sprintf(
+            'Work on Leantime task #%d (LT-%d): read full requirements via Leantime MCP get_ticket(%d), checkout branch `%s` from `%s` in repo `%s`, implement and verify the changes, then push and open a PR with `[LT-%d]` in the title referencing %s.',
+            $ticketId,
+            $ticketId,
+            $ticketId,
+            $branchName,
+            $baseBranch,
+            $repoFullName,
+            $ticketId,
+            $taskUrl
+        );
+    }
 }

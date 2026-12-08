@@ -102,6 +102,16 @@
                     <i class="fa fa-search"></i> Search PRs
                 </a>
             @endif
+
+            @if (! empty($aiPrompt))
+                <button type="button"
+                        class="btn btn-outline btn-sm"
+                        style="font-size:12px; padding:4px 8px;"
+                        title="Copy a ready-to-paste prompt for Cursor / Antigravity / Claude Code (uses Leantime MCP + git checkout)"
+                        onclick="navigator.clipboard && navigator.clipboard.writeText(@js($aiPrompt)); var orig = this.innerHTML; this.innerText='Prompt Copied'; setTimeout(() => { this.innerHTML = orig; }, 1500);">
+                    <i class="fa fa-wand-magic-sparkles"></i> Copy AI Prompt
+                </button>
+            @endif
         </div>
 
         @if ($isOAuthConfigured && $canCreateBranch)

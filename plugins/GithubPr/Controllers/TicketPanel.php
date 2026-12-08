@@ -393,6 +393,7 @@ class TicketPanel
 
         $createPrUrl = null;
         $searchPrsUrl = null;
+        $aiPrompt = null;
         if ($defaultRepo !== null) {
             $activeHeadBranch = $branches[0]['branch_name'] ?? null;
             $activeRepo = $branches[0]['repo_full_name'] ?? $defaultRepo['repo_full_name'];
@@ -412,6 +413,13 @@ class TicketPanel
                 $ticketId,
                 $this->config->getGithubWebBaseUrl()
             );
+            $aiPrompt = ReferenceParser::buildAiWorkPrompt(
+                $ticketId,
+                (string) $activeRepo,
+                (string) $activeBase,
+                $activeHeadBranch !== null ? (string) $activeHeadBranch : $suggestedBranch,
+                $this->config->getAppBaseUrl()
+            );
         }
 
         return [
@@ -422,6 +430,7 @@ class TicketPanel
             'prs' => $prs,
             'createPrUrl' => $createPrUrl,
             'searchPrsUrl' => $searchPrsUrl,
+            'aiPrompt' => $aiPrompt,
             'suggestedBranch' => $suggestedBranch,
             'defaultPrTitle' => sprintf('[LT-%d] %s', $ticketId, trim(strip_tags($ticket['headline']))),
             'defaultPrBody' => sprintf("Leantime Task: %s/#/tickets/showTicket/%d\nRef: LT-%d\n", $this->config->getAppBaseUrl(), $ticketId, $ticketId),

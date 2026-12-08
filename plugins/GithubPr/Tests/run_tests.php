@@ -248,6 +248,19 @@ $bMultiDone = PrRepository::summarizeForKanbanBadge([
 assertSameValue('2/2 PRs Merged', $bMultiDone['label'] ?? null, 'multi-PR all merged label');
 assertSameValue('merged', $bMultiDone['tone'] ?? null, 'multi-PR all merged tone');
 
+// 9. ReferenceParser::buildAiWorkPrompt
+$aiPrompt = ReferenceParser::buildAiWorkPrompt(
+    89,
+    'Hyakunousha/h-musubi',
+    'main',
+    'lt-89-file-sorting',
+    'https://leantime.joseph-yin.com'
+);
+assertSameValue(true, str_contains($aiPrompt, 'get_ticket(89)'), 'AI prompt references MCP get_ticket');
+assertSameValue(true, str_contains($aiPrompt, '`lt-89-file-sorting`'), 'AI prompt includes branch name');
+assertSameValue(true, str_contains($aiPrompt, '`Hyakunousha/h-musubi`'), 'AI prompt includes bound repo');
+assertSameValue(true, str_contains($aiPrompt, 'https://leantime.joseph-yin.com/#/tickets/showTicket/89'), 'AI prompt includes Leantime task URL');
+
 if ($failed > 0) {
     fwrite(STDERR, sprintf("\nFAILED: %d passed, %d failed\n", $passed, $failed));
     exit(1);
