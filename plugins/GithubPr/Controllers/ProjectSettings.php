@@ -2,12 +2,12 @@
 
 namespace Leantime\Plugins\GithubPr\Controllers;
 
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Leantime\Domain\Auth\Models\Roles;
 use Leantime\Domain\Projects\Services\Projects as ProjectService;
 use Leantime\Plugins\GithubPr\Repositories\ProjectRepoRepository;
 use Leantime\Plugins\GithubPr\Services\ReferenceParser;
+use Symfony\Component\HttpFoundation\RedirectResponse;
 
 /**
  * Handles Project Settings -> GitHub tab form actions (bind/unbind repo, default repo, automation rules).
@@ -25,7 +25,10 @@ class ProjectSettings
             return $this->redirectProjectTab($projectId, 'Permission denied.', 'error');
         }
 
-        $repo = trim((string) ($request->input('repo_full_name_custom') ?: $request->input('repo_full_name', '')));
+        $rawRepo = trim((string) ($request->input('repo_full_name_custom') ?: $request->input('repo_full_name', '')));
+        // Also accept pasted full GitHub URLs like https://github.com/Hyakunousha/h-musubi(.git)
+        $repo = preg_replace('~^https?://[^/]+/~i', '', $rawRepo) ?? $rawRepo;
+        $repo = preg_replace('/\.git$/i', '', trim($repo, '/')) ?? $repo;
         $defaultBranch = trim((string) $request->input('default_branch', 'main')) ?: 'main';
         $isDefault = (bool) $request->boolean('is_default');
 
@@ -120,6 +123,6 @@ class ProjectSettings
 
         $baseUrl = defined('BASE_URL') ? (string) BASE_URL : '';
 
-        return redirect($baseUrl.'/projects/showProject/'.$projectId.'#githubpr');
+        return new RedirectResponse($baseUrl.'/projects/showProject/'.$projectId.'#githubpr');
     }
 }

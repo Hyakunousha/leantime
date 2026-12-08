@@ -2,12 +2,12 @@
 
 namespace Leantime\Plugins\GithubPr\Controllers;
 
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Leantime\Plugins\GithubPr\Repositories\UserTokenRepository;
 use Leantime\Plugins\GithubPr\Services\GithubUserClient;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\RedirectResponse;
 
 /**
  * Handles per-user GitHub App OAuth connect / callback / disconnect flows.
@@ -35,7 +35,7 @@ class OAuth
         $state = bin2hex(random_bytes(24));
         session([self::SESSION_STATE_KEY => $state]);
 
-        return redirect()->away($this->userClient->buildAuthorizeUrl($state));
+        return new RedirectResponse($this->userClient->buildAuthorizeUrl($state));
     }
 
     public function callback(Request $request): RedirectResponse
@@ -109,6 +109,6 @@ class OAuth
 
         $baseUrl = defined('BASE_URL') ? (string) BASE_URL : '';
 
-        return redirect($baseUrl.'/users/editOwn#githubpr');
+        return new RedirectResponse($baseUrl.'/users/editOwn#githubpr');
     }
 }
