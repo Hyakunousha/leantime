@@ -37,7 +37,7 @@ class ProjectSettings
         }
 
         $existingDefault = $this->projectRepoRepo->getDefaultForProject($projectId);
-        $branchTemplate = $existingDefault['branch_template'] ?? 'lt-{id}-{slug}';
+        $branchTemplate = $existingDefault['branch_template'] ?? ReferenceParser::DEFAULT_BRANCH_TEMPLATE;
         $autoConfig = is_array($existingDefault['auto_status_config'] ?? null) ? $existingDefault['auto_status_config'] : [];
 
         $this->projectRepoRepo->upsert($projectId, $repo, $defaultBranch, $isDefault, $branchTemplate, $autoConfig);
@@ -73,7 +73,7 @@ class ProjectSettings
             return $this->redirectProjectTab($projectId, 'Permission denied.', 'error');
         }
 
-        $branchTemplate = trim((string) $request->input('branch_template', 'lt-{id}-{slug}')) ?: 'lt-{id}-{slug}';
+        $branchTemplate = trim((string) $request->input('branch_template', ReferenceParser::DEFAULT_BRANCH_TEMPLATE)) ?: ReferenceParser::DEFAULT_BRANCH_TEMPLATE;
 
         $normalizeStatus = static function (mixed $value): ?int {
             if ($value === null || $value === '') {

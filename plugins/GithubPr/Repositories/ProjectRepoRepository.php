@@ -77,7 +77,7 @@ class ProjectRepoRepository
         string $repoFullName,
         string $defaultBranch,
         bool $isDefault,
-        string $branchTemplate = 'lt-{id}-{slug}',
+        string $branchTemplate = '{type}/lt-{id}-{slug}',
         array $autoStatusConfig = [],
     ): void {
         $existing = $this->findByProjectAndRepo($projectId, $repoFullName);
@@ -99,7 +99,7 @@ class ProjectRepoRepository
         $payload = [
             'default_branch' => trim($defaultBranch) !== '' ? trim($defaultBranch) : 'main',
             'is_default' => $isDefault ? 1 : 0,
-            'branch_template' => trim($branchTemplate) !== '' ? trim($branchTemplate) : 'lt-{id}-{slug}',
+            'branch_template' => trim($branchTemplate) !== '' ? trim($branchTemplate) : '{type}/lt-{id}-{slug}',
             'auto_status_config' => json_encode($autoStatusConfig, JSON_THROW_ON_ERROR),
             'updated_at' => date('Y-m-d H:i:s'),
         ];
@@ -127,7 +127,7 @@ class ProjectRepoRepository
         $this->db->table('zp_github_project_repos')
             ->where('project_id', $projectId)
             ->update([
-                'branch_template' => trim($branchTemplate) !== '' ? trim($branchTemplate) : 'lt-{id}-{slug}',
+                'branch_template' => trim($branchTemplate) !== '' ? trim($branchTemplate) : '{type}/lt-{id}-{slug}',
                 'auto_status_config' => json_encode($autoStatusConfig, JSON_THROW_ON_ERROR),
                 'updated_at' => date('Y-m-d H:i:s'),
             ]);

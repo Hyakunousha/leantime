@@ -64,16 +64,38 @@ assertSameValue(
     'ignores bare #88 and prefixed PLT-99'
 );
 
-// 2. ReferenceParser::buildBranchName & parsePrUrl & buildCreatePrUrl
+// 2. ReferenceParser::buildBranchName (with type prefix), buildPrTitle, buildPrBody, parsePrUrl & buildCreatePrUrl
 assertSameValue(
-    'lt-88-admin-fix-shop-modal',
-    ReferenceParser::buildBranchName(88, '[Admin] Fix Shop Modal!'),
-    'builds clean ASCII slug branch name'
+    'fix/lt-88-admin-fix-shop-modal',
+    ReferenceParser::buildBranchName(88, '[Admin] Fix Shop Modal!', '{type}/lt-{id}-{slug}', 'bug'),
+    'builds fix/ branch name for bug'
 );
 assertSameValue(
-    'lt-90',
-    ReferenceParser::buildBranchName(90, '中文标题无英文'),
-    'handles non-ASCII-only headline cleanly'
+    'feat/lt-89-file-sorting',
+    ReferenceParser::buildBranchName(89, 'File Sorting', '{type}/lt-{id}-{slug}', 'story'),
+    'builds feat/ branch name for story'
+);
+assertSameValue(
+    'task/lt-90',
+    ReferenceParser::buildBranchName(90, '中文标题无英文', '{type}/lt-{id}-{slug}', 'task'),
+    'handles non-ASCII-only headline cleanly with type prefix'
+);
+assertSameValue(
+    'fix: [LT-88] Fix Shop Modal',
+    ReferenceParser::buildPrTitle(88, 'Fix Shop Modal', 'bug'),
+    'builds fix: PR title prefix for bug'
+);
+assertSameValue(
+    'feat: [LT-89] Add file sorting',
+    ReferenceParser::buildPrTitle(89, 'Add file sorting', 'story'),
+    'builds feat: PR title prefix for story'
+);
+$prBody = ReferenceParser::buildPrBody(88, 'bug', 'https://leantime.joseph-yin.com');
+assertSameValue(
+    true,
+    str_contains($prBody, '[LT-88](https://leantime.joseph-yin.com/tickets/showTicket/88)')
+        && str_contains($prBody, '**Type:** Bug'),
+    'PR body includes clickable Leantime task link and type'
 );
 assertSameValue(
     ['repo' => 'Hyakunousha/h-musubi', 'number' => 305],
@@ -89,18 +111,22 @@ assertSameValue(
 $compareUrl = ReferenceParser::buildCreatePrUrl(
     'Hyakunousha/h-musubi',
     'main',
-    'lt-88-fix-shop',
+    'fix/lt-88-fix-shop',
     88,
     'Fix Shop Modal',
-    'https://leantime.joseph-yin.com'
+    'https://leantime.joseph-yin.com',
+    'https://github.com',
+    'bug'
 );
 assertSameValue(
     true,
-    str_starts_with($compareUrl, 'https://github.com/Hyakunousha/h-musubi/compare/main...lt-88-fix-shop?')
+    str_starts_with($compareUrl, 'https://github.com/Hyakunousha/h-musubi/compare/main...fix/lt-88-fix-shop?')
         && str_contains($compareUrl, 'expand=1')
-        && str_contains($compareUrl, rawurlencode('[LT-88] Fix Shop Modal'))
-        || str_contains($compareUrl, urlencode('[LT-88] Fix Shop Modal')),
-    'builds pre-filled GitHub compare URL'
+        && (str_contains($compareUrl, rawurlencode('fix: [LT-88] Fix Shop Modal'))
+            || str_contains($compareUrl, urlencode('fix: [LT-88] Fix Shop Modal')))
+        && (str_contains($compareUrl, rawurlencode('https://leantime.joseph-yin.com/tickets/showTicket/88'))
+            || str_contains($compareUrl, urlencode('https://leantime.joseph-yin.com/tickets/showTicket/88'))),
+    'builds pre-filled GitHub compare URL with type prefix and task link'
 );
 
 // 3. PrSyncService::verifySignature
@@ -253,13 +279,16 @@ $aiPrompt = ReferenceParser::buildAiWorkPrompt(
     89,
     'Hyakunousha/h-musubi',
     'main',
-    'lt-89-file-sorting',
-    'https://leantime.joseph-yin.com'
+    'feat/lt-89-file-sorting',
+    'https://leantime.joseph-yin.com',
+    'story',
+    'Add file sorting'
 );
 assertSameValue(true, str_contains($aiPrompt, 'get_ticket(89)'), 'AI prompt references MCP get_ticket');
-assertSameValue(true, str_contains($aiPrompt, '`lt-89-file-sorting`'), 'AI prompt includes branch name');
+assertSameValue(true, str_contains($aiPrompt, '`feat/lt-89-file-sorting`'), 'AI prompt includes typed branch name');
+assertSameValue(true, str_contains($aiPrompt, '`feat: [LT-89] Add file sorting`'), 'AI prompt includes typed PR title');
 assertSameValue(true, str_contains($aiPrompt, '`Hyakunousha/h-musubi`'), 'AI prompt includes bound repo');
-assertSameValue(true, str_contains($aiPrompt, 'https://leantime.joseph-yin.com/#/tickets/showTicket/89'), 'AI prompt includes Leantime task URL');
+assertSameValue(true, str_contains($aiPrompt, 'https://leantime.joseph-yin.com/tickets/showTicket/89'), 'AI prompt includes direct Leantime task URL');
 
 if ($failed > 0) {
     fwrite(STDERR, sprintf("\nFAILED: %d passed, %d failed\n", $passed, $failed));

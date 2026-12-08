@@ -8,6 +8,7 @@ use Leantime\Domain\Projects\Services\Projects as ProjectService;
 use Leantime\Plugins\GithubPr\Repositories\BranchRepository;
 use Leantime\Plugins\GithubPr\Repositories\PrRepository;
 use Leantime\Plugins\GithubPr\Repositories\ProjectRepoRepository;
+use Leantime\Plugins\GithubPr\Services\GithubAppConfig;
 use Leantime\Plugins\GithubPr\Services\ReferenceParser;
 use Leantime\Plugins\GithubPr\Services\TicketStatusService;
 
@@ -18,6 +19,7 @@ use Leantime\Plugins\GithubPr\Services\TicketStatusService;
 class Api
 {
     public function __construct(
+        private readonly GithubAppConfig $config,
         private readonly TicketStatusService $statusService,
         private readonly ProjectRepoRepository $projectRepoRepo,
         private readonly PrRepository $prRepo,
@@ -45,14 +47,19 @@ class Api
 
         $boundRepos = $this->projectRepoRepo->getByProject($ticket['projectId']);
         $defaultRepo = $boundRepos[0] ?? null;
-        $branchTemplate = (string) ($defaultRepo['branch_template'] ?? 'lt-{id}-{slug}');
+        $branchTemplate = (string) ($defaultRepo['branch_template'] ?? ReferenceParser::DEFAULT_BRANCH_TEMPLATE);
+        $ticketType = $ticket['type'];
 
         return response()->json([
             'ticket_id' => $ticketId,
+            'ticket_type' => $ticketType,
+            'task_url' => ReferenceParser::buildTaskUrl($ticketId, $this->config->getAppBaseUrl()),
             'project_id' => $ticket['projectId'],
             'default_repo' => $defaultRepo !== null ? (string) $defaultRepo['repo_full_name'] : null,
             'default_branch' => $defaultRepo !== null ? (string) $defaultRepo['default_branch'] : null,
-            'suggested_branch' => ReferenceParser::buildBranchName($ticketId, $ticket['headline'], $branchTemplate),
+            'suggested_branch' => ReferenceParser::buildBranchName($ticketId, $ticket['headline'], $branchTemplate, $ticketType),
+            'suggested_pr_title' => ReferenceParser::buildPrTitle($ticketId, $ticket['headline'], $ticketType),
+            'suggested_pr_body' => ReferenceParser::buildPrBody($ticketId, $ticketType, $this->config->getAppBaseUrl()),
             'bound_repos' => array_map(
                 fn (array $r) => [
                     'repo_full_name' => (string) $r['repo_full_name'],

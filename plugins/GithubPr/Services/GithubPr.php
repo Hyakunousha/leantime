@@ -29,7 +29,7 @@ class GithubPr
                 repo_full_name VARCHAR(255) NOT NULL,
                 default_branch VARCHAR(100) NOT NULL DEFAULT 'main',
                 is_default TINYINT(1) NOT NULL DEFAULT 0,
-                branch_template VARCHAR(150) NOT NULL DEFAULT 'lt-{id}-{slug}',
+                branch_template VARCHAR(150) NOT NULL DEFAULT '{type}/lt-{id}-{slug}',
                 auto_status_config JSON NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

@@ -1,7 +1,7 @@
 @php
     $baseUrl = defined('BASE_URL') ? (string) BASE_URL : '';
     $defaultBinding = $boundRepos[0] ?? null;
-    $branchTemplate = (string) ($defaultBinding['branch_template'] ?? 'lt-{id}-{slug}');
+    $branchTemplate = (string) ($defaultBinding['branch_template'] ?? '{type}/lt-{id}-{slug}');
     $autoConfig = is_array($defaultBinding['auto_status_config'] ?? null) ? $defaultBinding['auto_status_config'] : [];
     $autoEnabled = ! empty($autoConfig['enabled']);
     $postComments = ! empty($autoConfig['post_comments']);
@@ -113,7 +113,7 @@
                     <div class="form-group" style="margin-bottom:12px;">
                         <label for="githubpr_branch_template">Branch Name Template</label>
                         <input type="text" id="githubpr_branch_template" name="branch_template" value="{{ $branchTemplate }}" class="form-control" style="width:100%; max-width:360px;" />
-                        <small style="color:#6b7280; display:block;">Placeholders: <code>{id}</code>, <code>{slug}</code>. Example: <code>lt-88-fix-shop-modal</code></small>
+                        <small style="color:#6b7280; display:block;">Placeholders: <code>{type}</code> (<code>fix</code> / <code>feat</code> / <code>task</code>), <code>{id}</code>, <code>{slug}</code>. Example: <code>fix/lt-88-fix-shop-modal</code></small>
                     </div>
 
                     <div class="form-group" style="margin-bottom:12px;">

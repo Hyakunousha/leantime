@@ -3,17 +3,20 @@
 namespace Leantime\Plugins\GithubPr\Services;
 
 /**
- * Pure helper for extracting Leantime ticket references, building branch names,
- * parsing GitHub PR URLs, and building pre-filled GitHub Compare / New PR URLs.
+ * Pure single-source-of-truth helper for extracting Leantime ticket references,
+ * mapping ticket types to branch/PR prefixes, building branch names, parsing
+ * GitHub PR URLs, and generating pre-filled PR titles/bodies/URLs/AI prompts.
  */
 class ReferenceParser
 {
+    public const DEFAULT_BRANCH_TEMPLATE = '{type}/lt-{id}-{slug}';
+
     /**
      * Extract unique positive Leantime ticket IDs from branch name, PR title, and PR body.
      *
      * Supported patterns (case-insensitive):
-     * - Branch name: lt-88, lt-88-fix-shop, feature/lt-88-foo, fix_lt-88
-     * - Title / Body: LT-88, [LT-88], Ref: lt-88
+     * - Branch name: fix/lt-88-foo, feat/lt-89-bar, lt-88-fix-shop
+     * - Title / Body: fix: [LT-88], feat: [LT-89], Ref: lt-88
      * - Leantime ticket URL: .../tickets/showTicket/88 or #/tickets/showTicket/88
      *
      * Intentionally ignores bare `#88` to avoid colliding with GitHub Issue/PR numbers.
@@ -60,21 +63,83 @@ class ReferenceParser
     }
 
     /**
-     * Generate a clean Git branch name from a template, ticket ID, and headline.
+     * Map Leantime ticket type (`bug`, `story`, `task`, `subtask`, etc.) to branch & PR prefixes.
+     *
+     * @return array{branch: string, pr: string, label: string}
      */
-    public static function buildBranchName(int $ticketId, string $headline, string $template = 'lt-{id}-{slug}'): string
+    public static function resolveTypePrefix(string $ticketType): array
     {
+        return match (strtolower(trim($ticketType))) {
+            'bug' => ['branch' => 'fix', 'pr' => 'fix', 'label' => 'Bug'],
+            'story' => ['branch' => 'feat', 'pr' => 'feat', 'label' => 'Story'],
+            'subtask' => ['branch' => 'task', 'pr' => 'task', 'label' => 'Subtask'],
+            'task' => ['branch' => 'task', 'pr' => 'task', 'label' => 'Task'],
+            default => ['branch' => 'task', 'pr' => 'chore', 'label' => 'Task'],
+        };
+    }
+
+    /**
+     * Build the direct clickable Leantime task permalink.
+     */
+    public static function buildTaskUrl(int $ticketId, string $leantimeBaseUrl): string
+    {
+        return rtrim($leantimeBaseUrl, '/').'/tickets/showTicket/'.$ticketId;
+    }
+
+    /**
+     * Build a standardized PR title with type prefix and `[LT-<id>]`.
+     * Example: `fix: [LT-88] Fix New/Edit Shop modal`
+     */
+    public static function buildPrTitle(int $ticketId, string $headline, string $ticketType = ''): string
+    {
+        $prefix = self::resolveTypePrefix($ticketType)['pr'];
+        $cleanHeadline = trim(strip_tags($headline));
+
+        return sprintf('%s: [LT-%d] %s', $prefix, $ticketId, $cleanHeadline);
+    }
+
+    /**
+     * Build a standardized PR description containing a clickable link to the Leantime task.
+     */
+    public static function buildPrBody(int $ticketId, string $ticketType, string $leantimeBaseUrl): string
+    {
+        $typeLabel = self::resolveTypePrefix($ticketType)['label'];
+        $taskUrl = self::buildTaskUrl($ticketId, $leantimeBaseUrl);
+
+        return sprintf(
+            "## Leantime Task\n- **Task:** [LT-%d](%s)\n- **Type:** %s\n",
+            $ticketId,
+            $taskUrl,
+            $typeLabel
+        );
+    }
+
+    /**
+     * Generate a clean Git branch name from a template, ticket ID, headline, and ticket type.
+     * Supports `{type}`, `{id}`, and `{slug}` placeholders (default: `{type}/lt-{id}-{slug}`).
+     */
+    public static function buildBranchName(
+        int $ticketId,
+        string $headline,
+        string $template = self::DEFAULT_BRANCH_TEMPLATE,
+        string $ticketType = ''
+    ): string {
         $slug = self::slugify($headline);
+        $branchPrefix = self::resolveTypePrefix($ticketType)['branch'];
+        $tpl = trim($template) !== '' ? trim($template) : self::DEFAULT_BRANCH_TEMPLATE;
+
         $name = str_replace(
-            ['{id}', '{slug}'],
-            [(string) $ticketId, $slug],
-            $template !== '' ? $template : 'lt-{id}-{slug}'
+            ['{type}', '{id}', '{slug}'],
+            [$branchPrefix, (string) $ticketId, $slug],
+            $tpl
         );
 
-        // Trim dangling hyphens if headline contained only non-ASCII characters.
-        $name = trim(preg_replace('/-+/', '-', $name) ?? $name, '-/');
+        // Collapse repeated hyphens/slashes and trim dangling separators (e.g. non-ASCII headlines).
+        $name = preg_replace('/-+/', '-', $name) ?? $name;
+        $name = preg_replace('#/+#', '/', $name) ?? $name;
+        $name = trim($name, '-/');
 
-        return $name !== '' ? $name : 'lt-'.$ticketId;
+        return $name !== '' ? $name : $branchPrefix.'/lt-'.$ticketId;
     }
 
     /**
@@ -129,7 +194,7 @@ class ReferenceParser
     }
 
     /**
-     * Build a GitHub Compare / New PR URL pre-filled with `[LT-<id>]` title and task link body.
+     * Build a GitHub Compare / New PR URL pre-filled with type-prefixed title and clickable task link body.
      */
     public static function buildCreatePrUrl(
         string $repoFullName,
@@ -138,14 +203,12 @@ class ReferenceParser
         int $ticketId,
         string $headline,
         string $leantimeBaseUrl,
-        string $githubWebBaseUrl = 'https://github.com'
+        string $githubWebBaseUrl = 'https://github.com',
+        string $ticketType = ''
     ): string {
         $webBase = rtrim($githubWebBaseUrl, '/');
-        $cleanHeadline = trim(strip_tags($headline));
-        $prTitle = sprintf('[LT-%d] %s', $ticketId, $cleanHeadline);
-
-        $taskUrl = rtrim($leantimeBaseUrl, '/').'/#/tickets/showTicket/'.$ticketId;
-        $prBody = sprintf("Leantime Task: %s\nRef: LT-%d\n", $taskUrl, $ticketId);
+        $prTitle = self::buildPrTitle($ticketId, $headline, $ticketType);
+        $prBody = self::buildPrBody($ticketId, $ticketType, $leantimeBaseUrl);
 
         $query = http_build_query([
             'expand' => '1',
@@ -154,12 +217,17 @@ class ReferenceParser
         ]);
 
         if ($headBranch !== null && trim($headBranch) !== '') {
-            $compareSpec = rawurlencode($baseBranch).'...'.rawurlencode(trim($headBranch));
+            // Preserve `/` in branch names like `fix/lt-88-...` while encoding unsafe chars per segment.
+            $encodedHead = implode('/', array_map('rawurlencode', explode('/', trim($headBranch))));
+            $encodedBase = implode('/', array_map('rawurlencode', explode('/', trim($baseBranch))));
+            $compareSpec = $encodedBase.'...'.$encodedHead;
 
             return sprintf('%s/%s/compare/%s?%s', $webBase, $repoFullName, $compareSpec, $query);
         }
 
-        return sprintf('%s/%s/compare/%s?%s', $webBase, $repoFullName, rawurlencode($baseBranch), $query);
+        $encodedBase = implode('/', array_map('rawurlencode', explode('/', trim($baseBranch))));
+
+        return sprintf('%s/%s/compare/%s?%s', $webBase, $repoFullName, $encodedBase, $query);
     }
 
     /**
@@ -188,18 +256,23 @@ class ReferenceParser
         string $baseBranch,
         string $branchName,
         string $leantimeBaseUrl,
+        string $ticketType = '',
+        string $headline = ''
     ): string {
-        $taskUrl = rtrim($leantimeBaseUrl, '/').'/#/tickets/showTicket/'.$ticketId;
+        $taskUrl = self::buildTaskUrl($ticketId, $leantimeBaseUrl);
+        $prTitle = $headline !== ''
+            ? self::buildPrTitle($ticketId, $headline, $ticketType)
+            : sprintf('%s: [LT-%d]', self::resolveTypePrefix($ticketType)['pr'], $ticketId);
 
         return sprintf(
-            'Work on Leantime task #%d (LT-%d): read full requirements via Leantime MCP get_ticket(%d), checkout branch `%s` from `%s` in repo `%s`, implement and verify the changes, then push and open a PR with `[LT-%d]` in the title referencing %s.',
+            'Work on Leantime task #%d (LT-%d): read full requirements via Leantime MCP get_ticket(%d), checkout branch `%s` from `%s` in repo `%s`, implement and verify the changes, then push and open a PR titled `%s` with link %s in the PR description.',
             $ticketId,
             $ticketId,
             $ticketId,
             $branchName,
             $baseBranch,
             $repoFullName,
-            $ticketId,
+            $prTitle,
             $taskUrl
         );
     }

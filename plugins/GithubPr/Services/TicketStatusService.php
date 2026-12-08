@@ -28,14 +28,14 @@ class TicketStatusService
     }
 
     /**
-     * Look up minimal ticket info (`id`, `projectId`, `status`, `headline`) without session checks.
+     * Look up minimal ticket info (`id`, `projectId`, `status`, `headline`, `type`) without session checks.
      *
-     * @return array{id: int, projectId: int, status: int, headline: string}|null
+     * @return array{id: int, projectId: int, status: int, headline: string, type: string}|null
      */
     public function findTicket(int $ticketId): ?array
     {
         $row = $this->db->table('zp_tickets')
-            ->select('id', 'projectId', 'status', 'headline')
+            ->select('id', 'projectId', 'status', 'headline', 'type')
             ->where('id', $ticketId)
             ->first();
 
@@ -48,6 +48,7 @@ class TicketStatusService
             'projectId' => (int) $row->projectId,
             'status' => (int) $row->status,
             'headline' => (string) ($row->headline ?? ''),
+            'type' => strtolower(trim((string) ($row->type ?? 'task'))),
         ];
     }
 
