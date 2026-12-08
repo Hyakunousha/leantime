@@ -1,0 +1,196 @@
+<?php
+
+namespace Leantime\Plugins\GithubPr\Repositories;
+
+use Illuminate\Database\ConnectionInterface;
+use Leantime\Core\Db\Db as DbCore;
+
+class ProjectRepoRepository
+{
+    private ConnectionInterface $db;
+
+    public function __construct(DbCore $db)
+    {
+        $this->db = $db->getConnection();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function getByProject(int $projectId): array
+    {
+        $rows = $this->db->table('zp_github_project_repos')
+            ->where('project_id', $projectId)
+            ->orderByDesc('is_default')
+            ->orderBy('repo_full_name')
+            ->get();
+
+        return array_map(fn ($row) => $this->hydrate((array) $row), $rows->toArray());
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function getDefaultForProject(int $projectId): ?array
+    {
+        $repos = $this->getByProject($projectId);
+
+        return $repos[0] ?? null;
+    }
+
+    /**
+     * Find all project bindings for a given `owner/repo`.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getByRepoFullName(string $repoFullName): array
+    {
+        $rows = $this->db->table('zp_github_project_repos')
+            ->where('repo_full_name', $repoFullName)
+            ->get();
+
+        return array_map(fn ($row) => $this->hydrate((array) $row), $rows->toArray());
+    }
+
+    /**
+     * Find the binding for a specific (project, repo) pair.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByProjectAndRepo(int $projectId, string $repoFullName): ?array
+    {
+        $row = $this->db->table('zp_github_project_repos')
+            ->where('project_id', $projectId)
+            ->where('repo_full_name', $repoFullName)
+            ->first();
+
+        return $row !== null ? $this->hydrate((array) $row) : null;
+    }
+
+    /**
+     * Insert or update a repository binding for a project.
+     *
+     * @param  array<string, mixed>  $autoStatusConfig
+     */
+    public function upsert(
+        int $projectId,
+        string $repoFullName,
+        string $defaultBranch,
+        bool $isDefault,
+        string $branchTemplate = 'lt-{id}-{slug}',
+        array $autoStatusConfig = [],
+    ): void {
+        $existing = $this->findByProjectAndRepo($projectId, $repoFullName);
+        $hasAny = $this->db->table('zp_github_project_repos')
+            ->where('project_id', $projectId)
+            ->exists();
+
+        // First repository bound to a project is automatically default.
+        if (! $hasAny) {
+            $isDefault = true;
+        }
+
+        if ($isDefault) {
+            $this->db->table('zp_github_project_repos')
+                ->where('project_id', $projectId)
+                ->update(['is_default' => 0]);
+        }
+
+        $payload = [
+            'default_branch' => trim($defaultBranch) !== '' ? trim($defaultBranch) : 'main',
+            'is_default' => $isDefault ? 1 : 0,
+            'branch_template' => trim($branchTemplate) !== '' ? trim($branchTemplate) : 'lt-{id}-{slug}',
+            'auto_status_config' => json_encode($autoStatusConfig, JSON_THROW_ON_ERROR),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ];
+
+        if ($existing !== null) {
+            $this->db->table('zp_github_project_repos')
+                ->where('id', $existing['id'])
+                ->update($payload);
+        } else {
+            $this->db->table('zp_github_project_repos')->insert(array_merge($payload, [
+                'project_id' => $projectId,
+                'repo_full_name' => $repoFullName,
+                'created_at' => date('Y-m-d H:i:s'),
+            ]));
+        }
+    }
+
+    /**
+     * Update automation rules for all repositories bound to a project (shared project-level settings).
+     *
+     * @param  array<string, mixed>  $autoStatusConfig
+     */
+    public function updateProjectAutomationConfig(int $projectId, string $branchTemplate, array $autoStatusConfig): void
+    {
+        $this->db->table('zp_github_project_repos')
+            ->where('project_id', $projectId)
+            ->update([
+                'branch_template' => trim($branchTemplate) !== '' ? trim($branchTemplate) : 'lt-{id}-{slug}',
+                'auto_status_config' => json_encode($autoStatusConfig, JSON_THROW_ON_ERROR),
+                'updated_at' => date('Y-m-d H:i:s'),
+            ]);
+    }
+
+    public function setDefault(int $projectId, int $bindingId): void
+    {
+        $this->db->table('zp_github_project_repos')
+            ->where('project_id', $projectId)
+            ->update(['is_default' => 0]);
+
+        $this->db->table('zp_github_project_repos')
+            ->where('project_id', $projectId)
+            ->where('id', $bindingId)
+            ->update(['is_default' => 1, 'updated_at' => date('Y-m-d H:i:s')]);
+    }
+
+    public function delete(int $projectId, int $bindingId): void
+    {
+        $this->db->table('zp_github_project_repos')
+            ->where('project_id', $projectId)
+            ->where('id', $bindingId)
+            ->delete();
+
+        // Ensure another repo becomes default if one remains.
+        $hasDefault = $this->db->table('zp_github_project_repos')
+            ->where('project_id', $projectId)
+            ->where('is_default', 1)
+            ->exists();
+
+        if (! $hasDefault) {
+            $first = $this->db->table('zp_github_project_repos')
+                ->where('project_id', $projectId)
+                ->orderBy('id')
+                ->first();
+
+            if ($first !== null) {
+                $this->db->table('zp_github_project_repos')
+                    ->where('id', $first->id)
+                    ->update(['is_default' => 1]);
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private function hydrate(array $row): array
+    {
+        $decoded = [];
+        if (! empty($row['auto_status_config'])) {
+            $parsed = json_decode((string) $row['auto_status_config'], true);
+            if (is_array($parsed)) {
+                $decoded = $parsed;
+            }
+        }
+
+        $row['id'] = (int) $row['id'];
+        $row['project_id'] = (int) $row['project_id'];
+        $row['is_default'] = (bool) $row['is_default'];
+        $row['auto_status_config'] = $decoded;
+
+        return $row;
+    }
+}

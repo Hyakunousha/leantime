@@ -1,0 +1,9 @@
+ARG LEAN_BASE_VERSION=latest
+FROM leantime/leantime:${LEAN_BASE_VERSION}
+
+# Stage baked plugins outside /var/www/html/app/Plugins so the entrypoint can
+# refresh them even when Lightsail mounts an existing named volume over app/Plugins.
+COPY --chown=www-data:www-data plugins/GithubPr /opt/leantime-baked-plugins/GithubPr
+COPY --chmod=0755 .docker/start-with-plugins.sh /start-with-plugins.sh
+
+ENTRYPOINT ["/sbin/tini", "--", "/start-with-plugins.sh"]

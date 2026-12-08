@@ -1,0 +1,134 @@
+<?php
+
+namespace Leantime\Plugins\GithubPr;
+
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Log;
+use Leantime\Core\Events\EventDispatcher;
+use Leantime\Domain\Tickets\Repositories\Tickets as TicketRepository;
+use Leantime\Plugins\GithubPr\Controllers\TicketPanel;
+use Leantime\Plugins\GithubPr\Repositories\ProjectRepoRepository;
+use Leantime\Plugins\GithubPr\Repositories\WebhookDeliveryRepository;
+use Leantime\Plugins\GithubPr\Services\GithubAppClient;
+use Leantime\Plugins\GithubPr\Services\GithubAppConfig;
+
+// 1. Exempt public webhook route from session authentication (HMAC-SHA256 verified inside Webhook controller)
+EventDispatcher::add_filter_listener(
+    'leantime.core.middleware.authcheck.__construct.publicActions',
+    function (array $publicActions): array {
+        if (! in_array('webhook.githubpr', $publicActions, true)) {
+            $publicActions[] = 'webhook.githubpr';
+        }
+
+        return $publicActions;
+    }
+);
+
+// 2. Exempt webhook & future OAuth callback paths from browser origin checks
+EventDispatcher::add_filter_listener(
+    'leantime.core.middleware.verifyrequestorigin.isExemptPath.csrfOriginExemptPaths',
+    function (array $exemptPaths): array {
+        foreach (['webhook/githubpr', 'githubpr/oauth/callback'] as $path) {
+            if (! in_array($path, $exemptPaths, true)) {
+                $exemptPaths[] = $path;
+            }
+        }
+
+        return $exemptPaths;
+    }
+);
+
+// 3. Inject GitHub PR panel into Task Detail right column (covers BOTH showTicketModal and standalone showTicket)
+EventDispatcher::add_event_listener(
+    'leantime.domain.tickets.templates.*.beforeEndRightColumn',
+    function (array $params): void {
+        $ticket = $params['ticket'] ?? null;
+        $ticketId = is_object($ticket) ? (int) ($ticket->id ?? 0) : (is_array($ticket) ? (int) ($ticket['id'] ?? 0) : 0);
+
+        if ($ticketId <= 0) {
+            return;
+        }
+
+        try {
+            /** @var TicketPanel $panelController */
+            $panelController = app()->make(TicketPanel::class);
+            $data = $panelController->buildPanelViewData($ticketId);
+            echo app('view')->make('githubpr::ticketPanel', $data)->render();
+        } catch (\Throwable $e) {
+            Log::error('GithubPr: failed to render ticket panel', [
+                'ticket_id' => $ticketId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+);
+
+// 4. Inject GitHub tab button into Project Settings
+EventDispatcher::add_event_listener(
+    'leantime.domain.projects.templates.showProject.projectTabsList',
+    function (): void {
+        try {
+            echo app('view')->make('githubpr::projectTabLink')->render();
+        } catch (\Throwable $e) {
+            Log::error('GithubPr: failed to render project tab link', ['error' => $e->getMessage()]);
+        }
+    }
+);
+
+// 5. Inject GitHub tab content into Project Settings
+EventDispatcher::add_event_listener(
+    'leantime.domain.projects.templates.showProject.projectTabsContent',
+    function (): void {
+        try {
+            $projectId = (int) (request()->segment(3) ?: session('currentProject', 0));
+            if ($projectId <= 0) {
+                return;
+            }
+
+            /** @var ProjectRepoRepository $projectRepoRepo */
+            $projectRepoRepo = app()->make(ProjectRepoRepository::class);
+            /** @var GithubAppConfig $config */
+            $config = app()->make(GithubAppConfig::class);
+            /** @var GithubAppClient $githubClient */
+            $githubClient = app()->make(GithubAppClient::class);
+            /** @var TicketRepository $ticketRepo */
+            $ticketRepo = app()->make(TicketRepository::class);
+
+            $boundRepos = $projectRepoRepo->getByProject($projectId);
+            $availableRepos = [];
+            if ($config->isAppConfigured()) {
+                try {
+                    $availableRepos = $githubClient->listInstallationRepositories();
+                } catch (\Throwable $e) {
+                    Log::warning('GithubPr: could not list installation repos', ['error' => $e->getMessage()]);
+                }
+            }
+
+            $statusLabels = $ticketRepo->getStateLabels($projectId);
+
+            echo app('view')->make('githubpr::projectTabContent', [
+                'projectId' => $projectId,
+                'boundRepos' => $boundRepos,
+                'availableRepos' => $availableRepos,
+                'statusLabels' => $statusLabels,
+                'isAppConfigured' => $config->isAppConfigured(),
+            ])->render();
+        } catch (\Throwable $e) {
+            Log::error('GithubPr: failed to render project tab content', ['error' => $e->getMessage()]);
+        }
+    }
+);
+
+// 6. Daily cron cleanup: prune webhook delivery deduplication rows older than 30 days
+EventDispatcher::add_event_listener(
+    'leantime.core.console.consolekernel.schedule.cron',
+    function (array $params): void {
+        if (! isset($params['schedule']) || ! ($params['schedule'] instanceof Schedule)) {
+            return;
+        }
+
+        $params['schedule']->call(function (): void {
+            app()->make(WebhookDeliveryRepository::class)->pruneOlderThan(30);
+        })->name('githubpr:pruneWebhookDeliveries')->daily();
+    }
+);

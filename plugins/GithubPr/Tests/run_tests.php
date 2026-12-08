@@ -1,0 +1,191 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Standalone unit tests for GithubPr Phase 1 core logic (ReferenceParser,
+ * PrSyncService::verifySignature, GithubAppClient RS256 JWT + summarizers,
+ * and TicketStatusService multi-PR status transition guard).
+ *
+ * Run with: php plugins/GithubPr/Tests/run_tests.php
+ */
+
+require_once __DIR__.'/../Services/GithubAppConfig.php';
+require_once __DIR__.'/../Services/ReferenceParser.php';
+require_once __DIR__.'/../Services/GithubAppClient.php';
+require_once __DIR__.'/../Services/TicketStatusService.php';
+require_once __DIR__.'/../Services/PrSyncService.php';
+
+use Leantime\Plugins\GithubPr\Services\GithubAppClient;
+use Leantime\Plugins\GithubPr\Services\GithubAppConfig;
+use Leantime\Plugins\GithubPr\Services\PrSyncService;
+use Leantime\Plugins\GithubPr\Services\ReferenceParser;
+use Leantime\Plugins\GithubPr\Services\TicketStatusService;
+
+$passed = 0;
+$failed = 0;
+
+function assertSameValue(mixed $expected, mixed $actual, string $label): void
+{
+    global $passed, $failed;
+    if ($expected === $actual) {
+        $passed++;
+
+        return;
+    }
+
+    $failed++;
+    fwrite(STDERR, sprintf(
+        "FAIL: %s\n  Expected: %s\n  Actual:   %s\n",
+        $label,
+        var_export($expected, true),
+        var_export($actual, true)
+    ));
+}
+
+// 1. ReferenceParser::extractTicketIds
+assertSameValue(
+    [88],
+    ReferenceParser::extractTicketIds('lt-88-fix-shop-modal', 'Fix shop modal', ''),
+    'extracts ticket ID from branch name'
+);
+assertSameValue(
+    [88, 89],
+    ReferenceParser::extractTicketIds('feature/LT-88', '[LT-89] File sorting', 'See https://leantime.joseph-yin.com/#/tickets/showTicket/88'),
+    'extracts unique ticket IDs from branch, title, and URL'
+);
+assertSameValue(
+    [],
+    ReferenceParser::extractTicketIds('fix/issue-88', 'Fixes #88 and PLT-99', 'Ref #123'),
+    'ignores bare #88 and prefixed PLT-99'
+);
+
+// 2. ReferenceParser::buildBranchName & parsePrUrl & buildCreatePrUrl
+assertSameValue(
+    'lt-88-admin-fix-shop-modal',
+    ReferenceParser::buildBranchName(88, '[Admin] Fix Shop Modal!'),
+    'builds clean ASCII slug branch name'
+);
+assertSameValue(
+    'lt-90',
+    ReferenceParser::buildBranchName(90, '中文标题无英文'),
+    'handles non-ASCII-only headline cleanly'
+);
+assertSameValue(
+    ['repo' => 'Hyakunousha/h-musubi', 'number' => 305],
+    ReferenceParser::parsePrUrl('https://github.com/Hyakunousha/h-musubi/pull/305/files'),
+    'parses GitHub PR URL with trailing /files'
+);
+assertSameValue(
+    null,
+    ReferenceParser::parsePrUrl('https://github.com/Hyakunousha/h-musubi/issues/305'),
+    'rejects non-PR GitHub issue URL'
+);
+
+$compareUrl = ReferenceParser::buildCreatePrUrl(
+    'Hyakunousha/h-musubi',
+    'main',
+    'lt-88-fix-shop',
+    88,
+    'Fix Shop Modal',
+    'https://leantime.joseph-yin.com'
+);
+assertSameValue(
+    true,
+    str_starts_with($compareUrl, 'https://github.com/Hyakunousha/h-musubi/compare/main...lt-88-fix-shop?')
+        && str_contains($compareUrl, 'expand=1')
+        && str_contains($compareUrl, rawurlencode('[LT-88] Fix Shop Modal'))
+        || str_contains($compareUrl, urlencode('[LT-88] Fix Shop Modal')),
+    'builds pre-filled GitHub compare URL'
+);
+
+// 3. PrSyncService::verifySignature
+$body = '{"action":"opened","number":42}';
+$secret = 'super-secret-webhook-key';
+$validSig = 'sha256='.hash_hmac('sha256', $body, $secret);
+assertSameValue(true, PrSyncService::verifySignature($body, $validSig, $secret), 'accepts valid HMAC-SHA256 signature');
+assertSameValue(false, PrSyncService::verifySignature($body.' ', $validSig, $secret), 'rejects tampered body');
+assertSameValue(false, PrSyncService::verifySignature($body, 'sha1=deadbeef', $secret), 'rejects non-sha256 prefix');
+assertSameValue(false, PrSyncService::verifySignature($body, $validSig, ''), 'rejects empty secret');
+
+// 4. GithubAppClient RS256 JWT generation & OpenSSL verification
+$keyResource = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+$privatePem = '';
+openssl_pkey_export($keyResource, $privatePem);
+$pubDetails = openssl_pkey_get_details($keyResource);
+$publicPem = (string) ($pubDetails['key'] ?? '');
+
+$stubConfig = new class($privatePem) extends GithubAppConfig {
+    public function __construct(private string $pem) {}
+    public function getAppId(): string { return '999001'; }
+    public function getInstallationId(): string { return '12345'; }
+    public function getPrivateKeyContents(): string { return $this->pem; }
+    public function getGithubApiBaseUrl(): string { return 'https://api.github.com'; }
+};
+
+$client = new GithubAppClient($stubConfig);
+$jwt = $client->createAppJwt(1700000000);
+$parts = explode('.', $jwt);
+assertSameValue(3, count($parts), 'JWT has 3 dot-separated segments');
+$rawSig = base64_decode(strtr($parts[2], '-_', '+/'));
+$verified = openssl_verify($parts[0].'.'.$parts[1], $rawSig, $publicPem, OPENSSL_ALGO_SHA256);
+assertSameValue(1, $verified, 'RS256 JWT signature verifies against public key');
+
+// 5. GithubAppClient PR state, review summary & CI aggregation
+assertSameValue('merged', GithubAppClient::normalizePrState(['state' => 'closed', 'merged' => true]), 'normalizes merged PR');
+assertSameValue('draft', GithubAppClient::normalizePrState(['state' => 'open', 'draft' => true]), 'normalizes draft PR');
+assertSameValue('closed', GithubAppClient::normalizePrState(['state' => 'closed', 'merged' => false]), 'normalizes unmerged closed PR');
+
+$reviewSummary = GithubAppClient::summarizeReviews([
+    ['user' => ['login' => 'alice'], 'state' => 'APPROVED'],
+    ['user' => ['login' => 'bob'], 'state' => 'CHANGES_REQUESTED'],
+    ['user' => ['login' => 'bob'], 'state' => 'APPROVED'],
+]);
+assertSameValue('approved', $reviewSummary['state'], 'latest APPROVED overrides earlier CHANGES_REQUESTED by same reviewer');
+
+$reviewSummaryDismissed = GithubAppClient::summarizeReviews([
+    ['user' => ['login' => 'alice'], 'state' => 'APPROVED'],
+    ['user' => ['login' => 'alice'], 'state' => 'DISMISSED'],
+]);
+assertSameValue('pending', $reviewSummaryDismissed['state'], 'DISMISSED removes prior approval');
+
+assertSameValue('failure', GithubAppClient::aggregateCiStates(['success', 'pending', 'failure']), 'CI failure dominates');
+assertSameValue('pending', GithubAppClient::aggregateCiStates(['success', 'pending']), 'CI pending dominates success');
+assertSameValue('success', GithubAppClient::aggregateCiStates(['success', 'success']), 'CI all success');
+assertSameValue('unknown', GithubAppClient::aggregateCiStates([]), 'CI empty is unknown');
+
+// 6. TicketStatusService multi-PR all-merged guard
+$autoCfg = ['enabled' => true, 'on_open' => 4, 'on_review' => 2, 'on_changes' => 4, 'on_merge' => 0];
+assertSameValue(
+    null,
+    TicketStatusService::resolveTargetStatus('merged', $autoCfg, [
+        ['state' => 'merged'],
+        ['state' => 'open'],
+    ]),
+    'does NOT transition to Done while another PR is still open'
+);
+assertSameValue(
+    0,
+    TicketStatusService::resolveTargetStatus('merged', $autoCfg, [
+        ['state' => 'merged'],
+        ['state' => 'merged'],
+    ]),
+    'transitions to Done once ALL linked PRs are merged'
+);
+assertSameValue(
+    null,
+    TicketStatusService::resolveTargetStatus('merged', array_merge($autoCfg, ['enabled' => false]), [['state' => 'merged']]),
+    'respects enabled=false toggle'
+);
+assertSameValue(
+    2,
+    TicketStatusService::resolveTargetStatus('ready_for_review', $autoCfg, [['state' => 'open']]),
+    'transitions on ready_for_review'
+);
+
+if ($failed > 0) {
+    fwrite(STDERR, sprintf("\nFAILED: %d passed, %d failed\n", $passed, $failed));
+    exit(1);
+}
+
+echo sprintf("OK: %d assertions passed, 0 failed.\n", $passed);

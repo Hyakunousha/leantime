@@ -1,0 +1,19 @@
+{
+    "name": "hyakunousha/githubpr",
+    "description": "GitHub Pull Request integration for Leantime: one-click PR creation, webhook auto-linking, live PR/review/CI cards, and multi-PR status automation.",
+    "version": "0.1.0",
+    "type": "leantime-plugin",
+    "license": "proprietary",
+    "homepage": "https://github.com/Hyakunousha/leantime",
+    "authors": [
+        {
+            "name": "Hyakunousha Engineering",
+            "email": "it@hyakunousha.com"
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "Leantime\\Plugins\\GithubPr\\": "./"
+        }
+    }
+}

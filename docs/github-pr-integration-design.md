@@ -1,7 +1,7 @@
 # Leantime × GitHub PR Integration Design
 
-> **Status:** Complete Engineering Design (Ready for Implementation)  
-> **Target Repo:** `Hyakunousha/leantime` (Plugin path: `app/Plugins/GithubPr`)  
+> **Status:** Complete Engineering Design (Phase 1 Implemented)  
+> **Target Repo:** `Hyakunousha/leantime` (Source: `plugins/GithubPr/`, baked into runtime `/var/www/html/app/Plugins/GithubPr`)  
 > **Deployment:** Self-hosted Docker Compose on Lightsail (`leantime.joseph-yin.com`) via `ghcr.io/hyakunousha/leantime`
 
 ---
@@ -352,7 +352,7 @@ Instead of modifying Lightsail manually with rsync/bind-mounts, we publish our o
 ARG LEAN_BASE_VERSION=latest
 FROM leantime/leantime:${LEAN_BASE_VERSION}
 
-COPY --chown=www-data:www-data app/Plugins/GithubPr /opt/leantime-baked-plugins/GithubPr
+COPY --chown=www-data:www-data plugins/GithubPr /opt/leantime-baked-plugins/GithubPr
 COPY --chmod=0755 .docker/start-with-plugins.sh /start-with-plugins.sh
 
 ENTRYPOINT ["/sbin/tini", "--", "/start-with-plugins.sh"]
