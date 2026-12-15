@@ -2,18 +2,24 @@
 
 namespace Leantime\Domain\Timesheets\Tools;
 
+use Carbon\Exceptions\InvalidArgumentException as UnreadableDate;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\Log;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
+use Leantime\Core\Exceptions\Contracts\LeantimeExceptionInterface;
 use Leantime\Domain\Timesheets\Services\Timesheets;
 
 /**
  * Log time for a specific ticket.
  */
-#[IsDestructive(false)]
+#[IsReadOnly(false)]
+#[IsDestructive(true)]
+#[IsOpenWorld(false)]
 class LogTimeTool extends Tool
 {
     public function __construct(
@@ -68,9 +74,9 @@ class LogTimeTool extends Tool
         try {
             $ticketId = (int) ($arguments['ticketId'] ?? 0);
             $params = [
-                'date' => $arguments['date'],
+                'date' => ($arguments['date'] ?? null),
                 'hours' => ($arguments['hours'] ?? null),
-                'kind' => $arguments['kind'],
+                'kind' => ($arguments['kind'] ?? null),
                 'description' => ($arguments['description'] ?? ''),
             ];
 
@@ -83,6 +89,13 @@ class LogTimeTool extends Tool
             }
 
             return Response::error('Failed to log time entry. Please check the provided information.');
+        } catch (LeantimeExceptionInterface $e) {
+            // Missing date, hours or kind, no access to the to-do, time tracking off for its
+            // project: the service's own message says which.
+            return Response::error($e->getClientMessage());
+        } catch (UnreadableDate) {
+            // Carbon's InvalidFormatException and InvalidDateException both implement this.
+            return Response::error('The date could not be read. Use YYYY-MM-DD, or a date and time like 2026-12-10T09:00:00.');
         } catch (\Exception $e) {
             Log::error('Error logging time: '.$e->getMessage());
 

@@ -94,7 +94,7 @@ $todoTypeIcons = $ticketTypeIcons ?? [];
                         @if ($ticket->type !== 'milestone')
                         {{-- Your own reminders for this to-do; the choices save inside this menu (a second modal would replace the open to-do). --}}
                         @can('tickets.view', $ticket->projectId)
-                        @include('reminders::partials.taskReminderMenuMount', ['ticketId' => $ticket->id])
+                        @include('notifications::partials.taskReminderMenuMount', ['ticketId' => $ticket->id])
                         @endcan
                         @endif
             </x-slot:actions>
@@ -152,6 +152,7 @@ $todoTypeIcons = $ticketTypeIcons ?? [];
         // Manual openers (?showTicketModal=, openTicketModalManually) skip the dialog lifecycle that sets
         // section tabs up; setting up twice is a no-op.
         leantime.sectionTabs.init('.ticketTabs');
+        leantime.commentsController.initReactions(document.querySelector('.nyroModalCont'));
         @can('tickets.edit', $ticket->projectId)
             leantime.ticketsController.initAsyncInputChange();
             leantime.ticketsController.initDueDateTimePickers();

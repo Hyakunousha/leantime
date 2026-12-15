@@ -33,10 +33,9 @@ class JsonrpcTest extends \Unit\TestCase
         $this->app['session'] = $this->createMock(\Illuminate\Session\SessionManager::class);
         $this->app->bootstrapWith([LoadConfig::class, SetRequestForConsole::class]);
 
-        // Jsonrpc::init() now type-hints PermissionEnforcer (resolved via app()->call in the
-        // base Controller constructor). Bind a no-op mock so the controller builds without
-        // pulling in the full permission engine (PermissionService -> Repository -> Db), which
-        // this minimal test container can't resolve. These tests don't exercise authorization.
+        // Service calls are checked by PermissionEnforcer (GuardedServices). Bind a no-op mock so
+        // they don't pull in the full permission engine (PermissionService -> Repository -> Db),
+        // which this minimal test container can't resolve. Most tests don't exercise authorization.
         $this->app->instance(PermissionEnforcer::class, $this->createMock(PermissionEnforcer::class));
 
         $this->template = $this->createMock(Template::class);
@@ -186,6 +185,50 @@ class JsonrpcTest extends \Unit\TestCase
 
         $this->assertSame(-32001, $body['error']['code']);
         $this->assertSame(7, $body['id']);
+    }
+
+    public function test_a_method_the_caller_may_not_use_is_refused_and_does_not_run(): void
+    {
+        $ran = false;
+        $this->app->bind(
+            \Leantime\Domain\Comments\Services\Comments::class,
+            // A regular closure with $ran by reference: an arrow function would capture a copy, and
+            // the assertion below couldn't see the refused method run.
+            function () use (&$ran) {
+                return new class($ran)
+                {
+                    public function __construct(private bool &$ran) {}
+
+                    public function pollComments(?int $projectId = null, ?int $moduleId = null): array
+                    {
+                        $this->ran = true;
+
+                        return [];
+                    }
+                };
+            }
+        );
+
+        $checked = [];
+        $enforcer = $this->createMock(PermissionEnforcer::class);
+        $enforcer->method('enforce')->willReturnCallback(function ($class, string $method, array $params) use (&$checked) {
+            $checked[] = [$class, $method, $params];
+
+            throw new \Leantime\Core\Exceptions\AuthorizationException;
+        });
+        $this->app->instance(PermissionEnforcer::class, $enforcer);
+
+        $body = $this->bodyOf($this->controller->post([
+            'method' => 'leantime.rpc.Comments.pollComments',
+            'params' => ['projectId' => 3],
+            'id' => 8,
+            'jsonrpc' => '2.0',
+        ]));
+
+        $this->assertSame(-32001, $body['error']['code']);
+        $this->assertFalse($ran);
+        // Checked against the requested service method, with the arguments by name.
+        $this->assertSame([[\Leantime\Domain\Comments\Services\Comments::class, 'pollComments', ['projectId' => 3, 'moduleId' => null]]], $checked);
     }
 
     /**
@@ -342,6 +385,46 @@ class JsonrpcTest extends \Unit\TestCase
 
             $this->assertNotEmpty($attributes, "$class::$method must declare #[RequiresPermission]");
             $this->assertTrue($attributes[0]->newInstance()->global, "$class::$method must be gated on a GLOBAL permission");
+        }
+    }
+
+    /**
+     * Adding several to-dos with one summary for the team is part of the API, not only of the
+     * MCP tool, and it carries the same create permission as adding one.
+     */
+    public function test_bulk_add_tickets_is_rpc_reachable_and_gated(): void
+    {
+        $isApiMethod = new \ReflectionMethod(Jsonrpc::class, 'isApiMethod');
+        $isApiMethod->setAccessible(true);
+        $this->assertTrue($isApiMethod->invoke($this->controller, \Leantime\Domain\Tickets\Services\Tickets::class, 'bulkAddTickets'));
+
+        $attributes = (new \ReflectionMethod(\Leantime\Domain\Tickets\Services\Tickets::class, 'bulkAddTickets'))
+            ->getAttributes(\Leantime\Core\Auth\Permissions\RequiresPermission::class);
+        $this->assertNotEmpty($attributes, 'bulkAddTickets must declare #[RequiresPermission]');
+        $this->assertSame(\Leantime\Domain\Tickets\Permissions\TicketsPermissions::CREATE, $attributes[0]->newInstance()->permission);
+    }
+
+    /**
+     * Importing rows is part of the API, not only of the MCP import tools, and only for the
+     * people who may import (administrators and owners).
+     */
+    public function test_import_rows_is_rpc_reachable_and_gated(): void
+    {
+        $isApiMethod = new \ReflectionMethod(Jsonrpc::class, 'isApiMethod');
+        $isApiMethod->setAccessible(true);
+
+        foreach (['reviewRows', 'importRows'] as $method) {
+            $this->assertTrue($isApiMethod->invoke($this->controller, \Leantime\Domain\Connector\Services\ImportReview::class, $method), "$method is part of the API");
+
+            $attributes = (new \ReflectionMethod(\Leantime\Domain\Connector\Services\ImportReview::class, $method))
+                ->getAttributes(\Leantime\Core\Auth\Permissions\RequiresPermission::class);
+            $this->assertNotEmpty($attributes, "$method must declare #[RequiresPermission]");
+            $this->assertSame(\Leantime\Domain\Connector\Permissions\ConnectorPermissions::MANAGE, $attributes[0]->newInstance()->permission);
+            $this->assertTrue($attributes[0]->newInstance()->global);
+        }
+
+        foreach (['review', 'import', 'presetChoices', 'recognise'] as $method) {
+            $this->assertFalse($isApiMethod->invoke($this->controller, \Leantime\Domain\Connector\Services\ImportReview::class, $method), "$method stays internal");
         }
     }
 

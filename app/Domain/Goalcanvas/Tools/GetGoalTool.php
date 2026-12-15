@@ -7,13 +7,17 @@ use Illuminate\Support\Str;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 use Leantime\Domain\Goalcanvas\Services\Goalcanvas;
 
 /**
  * Get detailed information about a specific goal.
  */
-#[IsReadOnly]
+#[IsReadOnly(true)]
+#[IsDestructive(false)]
+#[IsOpenWorld(false)]
 class GetGoalTool extends Tool
 {
     public function __construct(
@@ -83,6 +87,8 @@ class GetGoalTool extends Tool
             'startDate' => $goal['startDate'],
             'endDate' => $goal['endDate'],
             'milestones' => $milestones !== [] ? Str::sanitizeForLLM(implode('; ', $milestones)) : 'None',
+            'parentGoalId' => (int) ($goal['kpi'] ?? 0) ?: 'None',
+            'childLinking' => Str::sanitizeForLLM((string) ($goal['setting'] ?? '')) ?: 'None',
             'author' => $goal['authorFirstname'].' '.$goal['authorLastname'],
             'created' => $goal['created'],
         ];
