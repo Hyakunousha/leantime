@@ -1,0 +1,81 @@
+name: Build MCP GHCR Image
+
+on:
+  push:
+    branches:
+      - master
+      - 'feat/**'
+    tags:
+      - 'v*'
+    paths:
+      - 'mcp/**'
+      - '.github/workflows/build-mcp-ghcr.yml'
+      - 'app/Domain/*/Services/*.php'
+      - 'app/Domain/Tickets/Repositories/Tickets.php'
+  pull_request:
+    paths:
+      - 'mcp/**'
+      - '.github/workflows/build-mcp-ghcr.yml'
+      - 'app/Domain/*/Services/*.php'
+      - 'app/Domain/Tickets/Repositories/Tickets.php'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run MCP unit, HTTP, and Leantime PHP contract tests
+        run: python3 -m unittest discover -s mcp -p "test_*.py" -v
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}-mcp
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+
+      - name: Build and push linux/amd64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./mcp
+          file: ./mcp/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

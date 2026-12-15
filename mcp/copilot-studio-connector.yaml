@@ -1,0 +1,42 @@
+swagger: '2.0'
+info:
+  title: Leantime MCP Server
+  description: >-
+    Stateless Streamable HTTP Model Context Protocol (MCP) gateway for Leantime.
+    Exposes projects, tickets, milestones, sprints, status summaries, global search,
+    comments, timesheets, project users, and GitHub PR status.
+    Each user authenticates with their own Leantime API key passed in the X-API-Key header.
+  version: 1.4.0
+host: leantime.joseph-yin.com
+basePath: /
+schemes:
+  - https
+consumes:
+  - application/json
+produces:
+  - application/json
+paths:
+  /mcp:
+    post:
+      summary: Leantime MCP Streamable HTTP Endpoint
+      description: JSON-RPC 2.0 Streamable HTTP endpoint for Leantime MCP tools.
+      operationId: InvokeLeantimeMCP
+      x-ms-agentic-protocol: mcp-streamable-1.0
+      responses:
+        '200':
+          description: JSON-RPC 2.0 response
+        '202':
+          description: Notification accepted
+      security:
+        - api_key: []
+securityDefinitions:
+  api_key:
+    type: apiKey
+    name: X-API-Key
+    in: header
+definitions: {}
+parameters: {}
+responses: {}
+security:
+  - api_key: []
+tags: []
