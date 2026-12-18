@@ -402,6 +402,7 @@ class TicketPanel
                 'searchPrsUrl' => null,
                 'aiPrompt' => null,
                 'gitCmd' => '',
+                'hasTargetBranch' => false,
                 'suggestedBranch' => '',
                 'activeHeadDefault' => '',
                 'activeBaseBranch' => 'main',
@@ -524,6 +525,7 @@ class TicketPanel
         $searchPrsUrl = null;
         $aiPrompt = null;
         $gitCmd = '';
+        $hasTargetBranch = false;
         $activeHeadDefault = $suggestedBranch;
         $activeBaseBranch = $targetRepo !== null ? (string) $targetRepo['default_branch'] : 'main';
 
@@ -531,6 +533,7 @@ class TicketPanel
             $targetRepoName = (string) $targetRepo['repo_full_name'];
             $targetKey = strtolower($targetRepoName);
             $targetBranchRow = $branchesByRepo[$targetKey][0] ?? null;
+            $hasTargetBranch = $targetBranchRow !== null;
             $activeHeadBranch = $targetBranchRow !== null ? (string) $targetBranchRow['branch_name'] : null;
             $activeBase = $targetBranchRow !== null && trim((string) ($targetBranchRow['base_branch'] ?? '')) !== ''
                 ? (string) $targetBranchRow['base_branch']
@@ -580,6 +583,7 @@ class TicketPanel
             'searchPrsUrl' => $searchPrsUrl,
             'aiPrompt' => $aiPrompt,
             'gitCmd' => $gitCmd,
+            'hasTargetBranch' => $hasTargetBranch,
             'suggestedBranch' => $suggestedBranch,
             'activeHeadDefault' => $activeHeadDefault,
             'activeBaseBranch' => $activeBaseBranch,

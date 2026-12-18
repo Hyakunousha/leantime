@@ -6,10 +6,12 @@
     $switcherId = 'githubpr-repo-switcher-'.$ticketId;
     $linkInputId = 'githubpr-link-url-'.$ticketId;
     $branchBoxId = 'githubpr-branch-box-'.$ticketId;
+    $branchBtnId = 'githubpr-branch-btn-'.$ticketId;
     $branchRepoId = 'githubpr-branch-repo-'.$ticketId;
     $branchBaseId = 'githubpr-branch-base-'.$ticketId;
     $branchNameId = 'githubpr-branch-name-'.$ticketId;
     $prApiBoxId = 'githubpr-pr-api-box-'.$ticketId;
+    $prApiBtnId = 'githubpr-pr-api-btn-'.$ticketId;
     $prRepoId = 'githubpr-pr-repo-'.$ticketId;
     $prHeadId = 'githubpr-pr-head-'.$ticketId;
     $prBaseId = 'githubpr-pr-base-'.$ticketId;
@@ -131,7 +133,8 @@
                target="_blank"
                rel="noopener noreferrer"
                class="btn btn-primary btn-sm"
-               style="font-size:12px; padding:4px 8px; text-decoration:none;"
+               style="font-size:11px; padding:4px 9px; line-height:1.35; text-decoration:none;"
+               onclick="this.blur();"
                title="Open GitHub Compare page for {{ $activeRepoName }}">
                 <i class="fa fa-code-pull-request"></i>
                 @if (! empty($isMultiRepo))
@@ -144,22 +147,26 @@
             @if ($isOAuthConfigured)
                 @if ($canCreateBranch)
                     <button type="button"
+                            id="{{ $branchBtnId }}"
                             class="btn btn-outline btn-sm"
-                            style="font-size:12px; padding:4px 8px;"
-                            onclick="var el = document.getElementById('{{ $branchBoxId }}'); if (el) { el.style.display = el.style.display === 'none' ? 'block' : 'none'; }">
+                            aria-expanded="false"
+                            style="font-size:11px; padding:4px 9px; line-height:1.35;"
+                            onclick="var b=document.getElementById('{{ $branchBoxId }}'),p=document.getElementById('{{ $prApiBoxId }}'),bb=this,pb=document.getElementById('{{ $prApiBtnId }}'); if(b){var open=b.style.display==='none'; b.style.display=open?'block':'none'; bb.setAttribute('aria-expanded',open?'true':'false'); bb.classList.toggle('btn-primary',open); bb.classList.toggle('btn-outline',!open); if(open&&p){p.style.display='none'; if(pb){pb.setAttribute('aria-expanded','false'); pb.classList.remove('btn-primary'); pb.classList.add('btn-outline');}} bb.blur();}">
                         <i class="fa fa-code-branch"></i> Create Branch
                     </button>
                     <button type="button"
+                            id="{{ $prApiBtnId }}"
                             class="btn btn-outline btn-sm"
-                            style="font-size:12px; padding:4px 8px;"
-                            onclick="var el = document.getElementById('{{ $prApiBoxId }}'); if (el) { el.style.display = el.style.display === 'none' ? 'block' : 'none'; }">
+                            aria-expanded="false"
+                            style="font-size:11px; padding:4px 9px; line-height:1.35;"
+                            onclick="var p=document.getElementById('{{ $prApiBoxId }}'),b=document.getElementById('{{ $branchBoxId }}'),pb=this,bb=document.getElementById('{{ $branchBtnId }}'); if(p){var open=p.style.display==='none'; p.style.display=open?'block':'none'; pb.setAttribute('aria-expanded',open?'true':'false'); pb.classList.toggle('btn-primary',open); pb.classList.toggle('btn-outline',!open); if(open&&b){b.style.display='none'; if(bb){bb.setAttribute('aria-expanded','false'); bb.classList.remove('btn-primary'); bb.classList.add('btn-outline');}} pb.blur();}">
                         <i class="fa fa-plus"></i> Create PR (API)
                     </button>
                 @else
                     <button type="button"
                             class="btn btn-outline btn-sm"
                             disabled="disabled"
-                            style="font-size:12px; padding:4px 8px; opacity:0.6; cursor:not-allowed;"
+                            style="font-size:11px; padding:4px 9px; line-height:1.35; opacity:0.6; cursor:not-allowed;"
                             title="{{ $userGithub === null ? 'Connect your GitHub account in Profile Settings to create remote branches or PRs' : 'You do not have write permission on any bound repository' }}">
                         <i class="fa fa-code-branch"></i> Create Branch
                     </button>
@@ -171,7 +178,8 @@
                    target="_blank"
                    rel="noopener noreferrer"
                    class="btn btn-outline btn-sm"
-                   style="font-size:12px; padding:4px 8px; text-decoration:none;">
+                   style="font-size:11px; padding:4px 9px; line-height:1.35; text-decoration:none;"
+                   onclick="this.blur();">
                     <i class="fa fa-search"></i> Search PRs
                 </a>
             @endif
@@ -179,16 +187,25 @@
             @if (! empty($aiPrompt))
                 <button type="button"
                         class="btn btn-outline btn-sm"
-                        style="font-size:12px; padding:4px 8px;"
+                        style="font-size:11px; padding:4px 9px; line-height:1.35;"
                         title="Copy a ready-to-paste prompt for Cursor / Antigravity / Claude Code targeting {{ $activeRepoName }}"
-                        onclick="navigator.clipboard && navigator.clipboard.writeText(@js($aiPrompt)); var orig = this.innerHTML; this.innerText='Prompt Copied'; setTimeout(() => { this.innerHTML = orig; }, 1500);">
+                        onclick="navigator.clipboard && navigator.clipboard.writeText(@js($aiPrompt)); var orig = this.innerHTML; this.innerText='Prompt Copied'; this.blur(); setTimeout(() => { this.innerHTML = orig; }, 1500);">
                     <i class="fa fa-wand-magic-sparkles"></i> Copy AI Prompt
                 </button>
             @endif
         </div>
 
         @if ($isOAuthConfigured && $canCreateBranch)
-            <div id="{{ $branchBoxId }}" style="display:none; border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:8px; margin-bottom:10px; font-size:12px; background:rgba(0,0,0,0.02);">
+            <div id="{{ $branchBoxId }}" style="display:none; border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:9px; margin-bottom:10px; font-size:12px; background:rgba(0,0,0,0.02);">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; padding-bottom:5px; border-bottom:1px solid rgba(0,0,0,0.06);">
+                    <strong style="font-size:12px;"><i class="fa fa-code-branch" style="margin-right:4px;"></i>Create Remote Branch</strong>
+                    <button type="button"
+                            aria-label="Close"
+                            style="background:none; border:none; padding:0 4px; font-size:15px; line-height:1; color:#6b7280; cursor:pointer;"
+                            onclick="var b=document.getElementById('{{ $branchBoxId }}'),bb=document.getElementById('{{ $branchBtnId }}'); if(b){b.style.display='none';} if(bb){bb.setAttribute('aria-expanded','false'); bb.classList.remove('btn-primary'); bb.classList.add('btn-outline');}">
+                        &times;
+                    </button>
+                </div>
                 <div style="margin-bottom:6px;">
                     <label for="{{ $branchRepoId }}" style="font-size:11px; display:block; margin-bottom:2px;">Repository</label>
                     <select id="{{ $branchRepoId }}" name="branch_repo" style="width:100%; font-size:12px; padding:4px 28px 4px 8px; margin:0; height:auto; background-position:right 8px center;"
@@ -202,7 +219,7 @@
                         @endforeach
                     </select>
                 </div>
-                <div style="display:flex; gap:6px; margin-bottom:6px;">
+                <div style="display:flex; gap:6px; margin-bottom:8px;">
                     <div style="flex:0 0 38%;">
                         <label for="{{ $branchBaseId }}" style="font-size:11px; display:block; margin-bottom:2px;">Base</label>
                         <input type="text" id="{{ $branchBaseId }}" name="branch_base" value="{{ $activeRepoBase }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
@@ -224,7 +241,16 @@
                 </button>
             </div>
 
-            <div id="{{ $prApiBoxId }}" style="display:none; border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:8px; margin-bottom:10px; font-size:12px; background:rgba(0,0,0,0.02);">
+            <div id="{{ $prApiBoxId }}" style="display:none; border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:9px; margin-bottom:10px; font-size:12px; background:rgba(0,0,0,0.02);">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; padding-bottom:5px; border-bottom:1px solid rgba(0,0,0,0.06);">
+                    <strong style="font-size:12px;"><i class="fa fa-code-pull-request" style="margin-right:4px;"></i>Create Pull Request (API)</strong>
+                    <button type="button"
+                            aria-label="Close"
+                            style="background:none; border:none; padding:0 4px; font-size:15px; line-height:1; color:#6b7280; cursor:pointer;"
+                            onclick="var p=document.getElementById('{{ $prApiBoxId }}'),pb=document.getElementById('{{ $prApiBtnId }}'); if(p){p.style.display='none';} if(pb){pb.setAttribute('aria-expanded','false'); pb.classList.remove('btn-primary'); pb.classList.add('btn-outline');}">
+                        &times;
+                    </button>
+                </div>
                 <div style="margin-bottom:6px;">
                     <label for="{{ $prRepoId }}" style="font-size:11px; display:block; margin-bottom:2px;">Repository</label>
                     <select id="{{ $prRepoId }}" name="pr_repo" style="width:100%; font-size:12px; padding:4px 28px 4px 8px; margin:0; height:auto; background-position:right 8px center;"
@@ -253,13 +279,14 @@
                     <label for="{{ $prTitleId }}" style="font-size:11px; display:block; margin-bottom:2px;">PR Title</label>
                     <input type="text" id="{{ $prTitleId }}" name="pr_title" value="{{ $defaultPrTitle ?? '' }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
                 </div>
-                <div style="margin-bottom:6px;">
+                <div style="margin-bottom:8px;">
                     <label for="{{ $prBodyId }}" style="font-size:11px; display:block; margin-bottom:2px;">Description</label>
                     <textarea id="{{ $prBodyId }}" name="pr_body" rows="3" style="width:100%; font-size:11px; padding:4px 6px; margin:0;">{{ $defaultPrBody ?? '' }}</textarea>
                 </div>
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-                    <label style="font-size:11px; margin:0; font-weight:normal;">
-                        <input type="checkbox" id="{{ $prDraftId }}" name="pr_draft" value="1" /> Create as Draft
+                    <label style="display:inline-flex; align-items:center; gap:5px; font-size:11px; margin:0; font-weight:normal; cursor:pointer;">
+                        <input type="checkbox" id="{{ $prDraftId }}" name="pr_draft" value="1" style="margin:0;" />
+                        <span>Create as Draft</span>
                     </label>
                     <button type="button"
                             class="btn btn-primary btn-xs"
@@ -275,22 +302,24 @@
             </div>
         @endif
 
-        <div style="margin-bottom:10px; padding:6px 8px; border-radius:4px; background:rgba(0,0,0,0.03); border:1px solid rgba(0,0,0,0.06); font-size:11px; max-width:100%; overflow:hidden;">
-            @if (! empty($isMultiRepo))
-                <div style="font-size:10px; color:#6b7280; margin-bottom:3px;">
-                    <strong>[{{ $activeRepoLabel }}]</strong> {{ $activeRepoName }}
+        @if (empty($hasTargetBranch))
+            <div style="margin-bottom:10px; padding:6px 8px; border-radius:4px; background:rgba(0,0,0,0.03); border:1px solid rgba(0,0,0,0.06); font-size:11px; max-width:100%; overflow:hidden;">
+                @if (! empty($isMultiRepo))
+                    <div style="font-size:10px; color:#6b7280; margin-bottom:3px;">
+                        <strong>[{{ $activeRepoLabel }}]</strong> {{ $activeRepoName }}
+                    </div>
+                @endif
+                <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px; min-width:0;">
+                    <code style="flex:1; min-width:0; white-space:normal; overflow-wrap:anywhere; word-break:break-word; background:transparent; border:none; padding:0; color:#374151; font-size:11px; line-height:1.45;">{{ $gitCommandText }}</code>
+                    <button type="button"
+                            class="btn btn-xs btn-outline"
+                            style="font-size:11px; padding:2px 8px; flex-shrink:0; white-space:nowrap;"
+                            onclick="navigator.clipboard && navigator.clipboard.writeText(@js($gitCommandText)); this.innerText='Copied'; setTimeout(() => { this.innerText='Copy'; }, 1500);">
+                        Copy
+                    </button>
                 </div>
-            @endif
-            <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px; min-width:0;">
-                <code style="flex:1; min-width:0; white-space:normal; overflow-wrap:anywhere; word-break:break-word; background:transparent; border:none; padding:0; color:#374151; font-size:11px; line-height:1.45;">{{ $gitCommandText }}</code>
-                <button type="button"
-                        class="btn btn-xs btn-outline"
-                        style="font-size:11px; padding:2px 8px; flex-shrink:0; white-space:nowrap;"
-                        onclick="navigator.clipboard && navigator.clipboard.writeText(@js($gitCommandText)); this.innerText='Copied'; setTimeout(() => { this.innerText='Copy'; }, 1500);">
-                    Copy
-                </button>
             </div>
-        </div>
+        @endif
     @else
         <p style="font-size:12px; color:#6b7280; margin:0 0 10px 0;">
             No GitHub repository bound to this project yet.
