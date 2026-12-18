@@ -12,12 +12,13 @@ class ReferenceParser
     public const DEFAULT_BRANCH_TEMPLATE = '{type}/lt-{id}-{slug}';
 
     /**
-     * Extract unique positive Leantime ticket IDs from branch name, PR title, and PR body.
+     * Extract unique positive Leantime ticket IDs for a Pull Request.
      *
-     * Supported patterns (case-insensitive):
-     * - Branch name: fix/lt-88-foo, feat/lt-89-bar, lt-88-fix-shop
-     * - Title / Body: fix: [LT-88], feat: [LT-89], Ref: lt-88
-     * - Leantime ticket URL: .../tickets/showTicket/88 or #/tickets/showTicket/88
+     * Precedence (prevents cross-task pollution when a PR body mentions a related task like "(with LT-101)"):
+     * 1. Primary sources: branch name and PR title (`LT-<id>` or ticket URL in title).
+     *    When at least one ticket ID is declared in branch or title, return ONLY those primary IDs.
+     * 2. Fallback source: PR body (`LT-<id>` or `tickets/showTicket/<id>` URL), consulted ONLY when
+     *    neither branch name nor PR title specifies a ticket ID.
      *
      * Intentionally ignores bare `#88` to avoid colliding with GitHub Issue/PR numbers.
      *
@@ -25,36 +26,98 @@ class ReferenceParser
      */
     public static function extractTicketIds(string $branch = '', string $title = '', string $body = ''): array
     {
-        $ids = [];
+        $primaryIds = [];
 
-        // Match LT-<id> with safe token boundaries so prefixes like PLT-88 are ignored.
-        $ltPattern = '/(?<![A-Za-z0-9])lt-(\d+)(?![0-9])/i';
-        foreach ([$branch, $title, $body] as $text) {
-            if ($text === '') {
-                continue;
+        foreach (self::extractLtIdsFromText($branch) as $id) {
+            $primaryIds[$id] = $id;
+        }
+        foreach (self::extractLtIdsFromText($title) as $id) {
+            $primaryIds[$id] = $id;
+        }
+        foreach (self::extractTicketUrlIdsFromText($title) as $id) {
+            $primaryIds[$id] = $id;
+        }
+
+        if ($primaryIds !== []) {
+            return array_values($primaryIds);
+        }
+
+        // Fallback: no ticket ID in branch or title — inspect PR body.
+        $bodyIds = [];
+        foreach (self::extractLtIdsFromText($body) as $id) {
+            $bodyIds[$id] = $id;
+        }
+        foreach (self::extractTicketUrlIdsFromText($body) as $id) {
+            $bodyIds[$id] = $id;
+        }
+
+        return array_values($bodyIds);
+    }
+
+    /**
+     * Determine the single owning ticket ID for a branch record (`zp_github_branches` has a unique key
+     * on `(repo_full_name, branch_name)` so a branch can only belong to one ticket).
+     *
+     * Prefers the first `LT-<id>` embedded in the branch name itself (if present in `$candidateTicketIds`),
+     * otherwise falls back to the first candidate ticket ID.
+     *
+     * @param  array<int, int>  $candidateTicketIds
+     */
+    public static function resolveBranchOwnerTicketId(string $branchName, array $candidateTicketIds): ?int
+    {
+        $validCandidates = array_values(array_unique(array_filter(array_map('intval', $candidateTicketIds), static fn (int $id): bool => $id > 0)));
+        if ($validCandidates === []) {
+            return null;
+        }
+
+        $branchIds = self::extractLtIdsFromText($branchName);
+        foreach ($branchIds as $branchId) {
+            if (in_array($branchId, $validCandidates, true)) {
+                return $branchId;
             }
-            if (preg_match_all($ltPattern, $text, $matches)) {
-                foreach ($matches[1] as $rawId) {
-                    $id = (int) $rawId;
-                    if ($id > 0) {
-                        $ids[$id] = $id;
-                    }
+        }
+
+        return $validCandidates[0];
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private static function extractLtIdsFromText(string $text): array
+    {
+        if ($text === '') {
+            return [];
+        }
+
+        $ids = [];
+        // Match LT-<id> with safe token boundaries so prefixes like PLT-88 are ignored.
+        if (preg_match_all('/(?<![A-Za-z0-9])lt-(\d+)(?![0-9])/i', $text, $matches)) {
+            foreach ($matches[1] as $rawId) {
+                $id = (int) $rawId;
+                if ($id > 0) {
+                    $ids[$id] = $id;
                 }
             }
         }
 
-        // Match full or relative Leantime ticket URLs in body/title.
-        $urlPattern = '/tickets\/showTicket\/(\d+)(?![0-9])/i';
-        foreach ([$title, $body] as $text) {
-            if ($text === '') {
-                continue;
-            }
-            if (preg_match_all($urlPattern, $text, $matches)) {
-                foreach ($matches[1] as $rawId) {
-                    $id = (int) $rawId;
-                    if ($id > 0) {
-                        $ids[$id] = $id;
-                    }
+        return array_values($ids);
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private static function extractTicketUrlIdsFromText(string $text): array
+    {
+        if ($text === '') {
+            return [];
+        }
+
+        $ids = [];
+        if (preg_match_all('/tickets\/showTicket\/(\d+)(?![0-9])/i', $text, $matches)) {
+            foreach ($matches[1] as $rawId) {
+                $id = (int) $rawId;
+                if ($id > 0) {
+                    $ids[$id] = $id;
                 }
             }
         }

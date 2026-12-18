@@ -68,4 +68,24 @@ class BranchRepository
             ->where('branch_name', $branchName)
             ->update(['status' => 'deleted']);
     }
+
+    /**
+     * Reassign a mistakenly attached branch back to its owning ticket when unlinking a cross-referenced PR.
+     */
+    public function reassignIfOwnedByTicket(
+        int $currentTicketId,
+        string $repoFullName,
+        string $branchName,
+        int $ownerTicketId,
+    ): void {
+        if ($currentTicketId <= 0 || $ownerTicketId <= 0 || $currentTicketId === $ownerTicketId) {
+            return;
+        }
+
+        $this->db->table('zp_github_branches')
+            ->where('ticket_id', $currentTicketId)
+            ->where('repo_full_name', $repoFullName)
+            ->where('branch_name', $branchName)
+            ->update(['ticket_id' => $ownerTicketId]);
+    }
 }

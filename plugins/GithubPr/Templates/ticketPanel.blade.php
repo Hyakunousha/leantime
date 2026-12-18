@@ -308,17 +308,19 @@
                     @php
                         $branchCmd = (string) ($branch['_git_cmd'] ?? ('git fetch origin && git checkout '.$branch['branch_name']));
                     @endphp
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:4px 7px; border:1px solid rgba(0,0,0,0.08); border-radius:4px; font-size:11px; background:rgba(0,0,0,0.015);">
-                        <div style="min-width:0; flex:1; word-break:break-word;">
+                    <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px; padding:6px 8px; border:1px solid rgba(0,0,0,0.08); border-radius:4px; font-size:11px; background:rgba(0,0,0,0.015); max-width:100%; overflow:hidden;">
+                        <div style="min-width:0; flex:1; overflow:hidden; line-height:1.45;">
                             @if (! empty($isMultiRepo))
-                                <span style="display:inline-block; font-size:10px; font-weight:600; padding:1px 5px; border-radius:3px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; margin-right:4px;" title="{{ $branch['repo_full_name'] }}">
-                                    {{ $branch['_repo_label'] ?? $branch['repo_full_name'] }}
-                                </span>
+                                <div style="margin-bottom:2px;">
+                                    <span style="display:inline-block; font-size:10px; font-weight:600; padding:1px 5px; border-radius:3px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;" title="{{ $branch['repo_full_name'] }}">
+                                        {{ $branch['_repo_label'] ?? $branch['repo_full_name'] }}
+                                    </span>
+                                </div>
                             @endif
-                            <code style="background:transparent; border:none; padding:0; font-size:11px; color:#111827;">{{ $branch['branch_name'] }}</code>
-                            <span style="color:#6b7280;">&rarr; {{ $branch['base_branch'] }}</span>
+                            <code style="display:inline; white-space:normal; overflow-wrap:anywhere; word-break:break-word; background:transparent; border:none; padding:0; font-size:11px; color:#111827; line-height:1.45;">{{ $branch['branch_name'] }}</code>
+                            <span style="color:#6b7280; white-space:nowrap;">&rarr; {{ $branch['base_branch'] }}</span>
                         </div>
-                        <div style="display:flex; gap:4px; flex-shrink:0;">
+                        <div style="display:flex; gap:4px; flex-shrink:0; white-space:nowrap;">
                             <button type="button"
                                     class="btn btn-xs btn-outline"
                                     style="font-size:10px; padding:1px 6px;"

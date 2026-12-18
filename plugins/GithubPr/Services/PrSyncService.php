@@ -135,9 +135,6 @@ class PrSyncService
             }
 
             $this->prRepo->upsertForTicket($ticketId, $snapshot);
-            if ($snapshot['head_branch'] !== '') {
-                $this->branchRepo->upsert($ticketId, $repoFullName, (string) $snapshot['head_branch'], (string) $snapshot['base_branch']);
-            }
 
             if ($trigger !== null) {
                 $this->statusService->handlePrLifecycleEvent($ticketId, $repoFullName, $trigger, $snapshot);
@@ -150,6 +147,15 @@ class PrSyncService
             }
 
             $syncedTickets[] = $ticketId;
+        }
+
+        // Attach the PR's head branch to its single owning ticket only (prevents overwriting branch ownership across tickets).
+        $headBranch = (string) ($snapshot['head_branch'] ?? '');
+        if ($headBranch !== '' && $syncedTickets !== []) {
+            $branchOwnerId = ReferenceParser::resolveBranchOwnerTicketId($headBranch, $syncedTickets);
+            if ($branchOwnerId !== null) {
+                $this->branchRepo->upsert($branchOwnerId, $repoFullName, $headBranch, (string) $snapshot['base_branch']);
+            }
         }
 
         return ['status' => 'processed', 'event' => 'pull_request', 'linked_tickets' => $syncedTickets];

@@ -363,7 +363,19 @@ class TicketPanel
             return new Response('Forbidden', 403);
         }
 
+        $row = $this->prRepo->findById($prRowId);
         $this->prRepo->unlink($ticketId, $prRowId);
+
+        if ($row !== null && (int) $row['ticket_id'] === $ticketId) {
+            $headBranch = trim((string) ($row['head_branch'] ?? ''));
+            $repo = trim((string) ($row['repo_full_name'] ?? ''));
+            if ($headBranch !== '' && $repo !== '') {
+                $branchTicketIds = ReferenceParser::extractTicketIds($headBranch);
+                if ($branchTicketIds !== [] && ! in_array($ticketId, $branchTicketIds, true)) {
+                    $this->branchRepo->reassignIfOwnedByTicket($ticketId, $repo, $headBranch, $branchTicketIds[0]);
+                }
+            }
+        }
 
         return $this->renderPanelResponse($ticketId, 'PR unlinked from task.', 'success');
     }

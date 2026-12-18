@@ -60,7 +60,40 @@ assertSameValue(
 assertSameValue(
     [88, 89],
     ReferenceParser::extractTicketIds('feature/LT-88', '[LT-89] File sorting', 'See https://leantime.joseph-yin.com/#/tickets/showTicket/88'),
-    'extracts unique ticket IDs from branch, title, and URL'
+    'extracts unique ticket IDs from branch and title'
+);
+assertSameValue(
+    [100],
+    ReferenceParser::extractTicketIds(
+        'task/lt-100-backend-post-order-freshdesk-survey-push',
+        'task: [LT-100] [Backend] Post-Order Freshdesk Survey Push & Frequency Control',
+        "Leantime Task: https://leantime.joseph-yin.com/tickets/showTicket/100\n- **FCM Payload Compatibility (with LT-101)**: Updated payload"
+    ),
+    'ignores incidental cross-task LT-101 mention in PR body when branch/title declare primary task LT-100'
+);
+assertSameValue(
+    [100],
+    ReferenceParser::extractTicketIds(
+        'hotfix/freshdesk-survey',
+        'Fix Freshdesk survey push',
+        'Leantime Task: https://leantime.joseph-yin.com/tickets/showTicket/100'
+    ),
+    'falls back to PR body URL/LT ref when branch and title contain no ticket ID'
+);
+assertSameValue(
+    [91, 92],
+    ReferenceParser::extractTicketIds('hotfix/printing', 'fix: [LT-91] [LT-92] Printing & refund', 'Related: LT-99'),
+    'extracts multiple primary IDs from title while still ignoring incidental body mentions'
+);
+assertSameValue(
+    100,
+    ReferenceParser::resolveBranchOwnerTicketId('task/lt-100-backend-survey', [101, 100]),
+    'branch owner prefers ticket ID embedded in branch name so other tickets never steal the branch'
+);
+assertSameValue(
+    91,
+    ReferenceParser::resolveBranchOwnerTicketId('hotfix/no-ticket-in-branch', [91, 92]),
+    'branch without embedded ticket ID attaches to first primary ticket only'
 );
 assertSameValue(
     [],
@@ -671,6 +704,11 @@ assertSameValue(
     true,
     str_contains($ticketPanelTpl, 'hx-disabled-elt="#{{ $switcherId }} button"'),
     'ticketPanel.blade.php disables all repo switcher buttons via unique container ID selector'
+);
+assertSameValue(
+    true,
+    str_contains($ticketPanelTpl, 'white-space:normal; overflow-wrap:anywhere; word-break:break-word; background:transparent; border:none; padding:0; font-size:11px; color:#111827;'),
+    'Linked Branches code element wraps cleanly without overlapping the Copy button'
 );
 $apiControllerSrc = (string) file_get_contents(__DIR__.'/../Controllers/Api.php');
 assertSameValue(
