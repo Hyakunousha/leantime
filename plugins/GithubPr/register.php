@@ -15,13 +15,17 @@ use Leantime\Plugins\GithubPr\Repositories\WebhookDeliveryRepository;
 use Leantime\Plugins\GithubPr\Services\GithubAppClient;
 use Leantime\Plugins\GithubPr\Services\GithubAppConfig;
 use Leantime\Plugins\GithubPr\Services\GithubUserClient;
+use Leantime\Plugins\GithubPr\Services\RepoResolver;
 
-// 1. Exempt public webhook route from session authentication (HMAC-SHA256 verified inside Webhook controller)
+// 1. Exempt public webhook route (HMAC-verified inside Webhook controller) and plugin JSON API
+// (authenticates legacy x-api-key, Leantime 3.18 Personal Access Token Bearer, or 2FA-verified session inside Api controller).
 EventDispatcher::add_filter_listener(
     'leantime.core.middleware.authcheck.__construct.publicActions',
     function (array $publicActions): array {
-        if (! in_array('webhook.githubpr', $publicActions, true)) {
-            $publicActions[] = 'webhook.githubpr';
+        foreach (['webhook.githubpr', 'api.githubpr'] as $action) {
+            if (! in_array($action, $publicActions, true)) {
+                $publicActions[] = $action;
+            }
         }
 
         return $publicActions;
@@ -181,9 +185,15 @@ EventDispatcher::add_event_listener(
                 return;
             }
 
+            /** @var ProjectRepoRepository $projectRepoRepo */
+            $projectRepoRepo = app()->make(ProjectRepoRepository::class);
+            $projectRepos = $projectRepoRepo->getByProject($projectId);
+            $repoLabels = RepoResolver::buildRepoLabelMap($projectRepos);
+            $isMultiRepo = count($projectRepos) > 1;
+
             $badgesByTicket = [];
             foreach ($grouped as $ticketId => $prs) {
-                $summary = PrRepository::summarizeForKanbanBadge($prs);
+                $summary = PrRepository::summarizeForKanbanBadge($prs, $repoLabels, $isMultiRepo);
                 if ($summary !== null) {
                     $badgesByTicket[(string) $ticketId] = $summary;
                 }

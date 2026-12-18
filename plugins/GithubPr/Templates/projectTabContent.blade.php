@@ -23,23 +23,47 @@
     @endif
 
     <div class="row" style="margin-bottom:24px;">
-        <div class="col-md-7">
+        <div class="col-md-8">
             <h5 style="margin-bottom:10px;">Bound Repositories</h5>
             @if (count($boundRepos) > 0)
+                <p style="font-size:12px; color:#6b7280; margin-bottom:10px;">
+                    For multi-repo projects (e.g. separate Backend &amp; Frontend repos under one project/milestone), set a short <strong>Label</strong>
+                    and optional <strong>Auto-Match Keywords</strong> so tasks tagged or titled <code>[Frontend]</code> / <code>[Backend]</code> automatically target the right repository.
+                </p>
                 <table class="table table-bordered" style="font-size:13px;">
                     <thead>
                         <tr>
                             <th>Repository</th>
-                            <th>Default Branch</th>
+                            <th>Label</th>
+                            <th>Base Branch</th>
+                            <th>Auto-Match Keywords</th>
                             <th>Role</th>
-                            <th style="width:160px;">Actions</th>
+                            <th style="width:190px;">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach ($boundRepos as $repo)
+                            @php
+                                $editRowId = 'githubpr-edit-repo-'.$repo['id'];
+                                $displayLabel = (string) ($repo['display_label'] ?? '');
+                            @endphp
                             <tr>
                                 <td><code>{{ $repo['repo_full_name'] }}</code></td>
+                                <td>
+                                    @if (! empty($repo['repo_label']))
+                                        <span class="label label-info">{{ $repo['repo_label'] }}</span>
+                                    @else
+                                        <span style="color:#6b7280;">{{ $displayLabel }}</span>
+                                    @endif
+                                </td>
                                 <td><code>{{ $repo['default_branch'] }}</code></td>
+                                <td>
+                                    @if (! empty($repo['match_tags']))
+                                        <code style="font-size:11px;">{{ $repo['match_tags'] }}</code>
+                                    @else
+                                        <span style="color:#9ca3af; font-size:12px;">—</span>
+                                    @endif
+                                </td>
                                 <td>
                                     @if ($repo['is_default'])
                                         <span class="label label-success">Default</span>
@@ -48,6 +72,11 @@
                                     @endif
                                 </td>
                                 <td>
+                                    <button type="button"
+                                            class="btn btn-xs btn-outline"
+                                            onclick="var row = document.getElementById('{{ $editRowId }}'); if (row) { row.style.display = row.style.display === 'none' ? 'table-row' : 'none'; }">
+                                        Edit
+                                    </button>
                                     @if (! $repo['is_default'])
                                         <form method="post" action="{{ $baseUrl }}/githubpr/project/{{ $projectId }}/repos/{{ $repo['id'] }}/default" style="display:inline;">
                                             <button type="submit" class="btn btn-xs btn-outline">Set Default</button>
@@ -55,6 +84,28 @@
                                     @endif
                                     <form method="post" action="{{ $baseUrl }}/githubpr/project/{{ $projectId }}/repos/{{ $repo['id'] }}/delete" style="display:inline;" onsubmit="return confirm('Unbind {{ $repo['repo_full_name'] }} from this project?');">
                                         <button type="submit" class="btn btn-xs btn-danger">Remove</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            <tr id="{{ $editRowId }}" style="display:none; background:rgba(0,0,0,0.02);">
+                                <td colspan="6" style="padding:10px 12px;">
+                                    <form method="post" action="{{ $baseUrl }}/githubpr/project/{{ $projectId }}/repos/{{ $repo['id'] }}/update" style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin:0;">
+                                        <div style="flex:1 1 130px; min-width:120px;">
+                                            <label style="font-size:11px; display:block; margin-bottom:2px;">Short Label</label>
+                                            <input type="text" name="repo_label" value="{{ $repo['repo_label'] ?? '' }}" maxlength="50" placeholder="e.g. Backend / Frontend" class="form-control" style="width:100%; font-size:12px; padding:4px 6px; margin:0; height:auto;" />
+                                        </div>
+                                        <div style="flex:1 1 120px; min-width:110px;">
+                                            <label style="font-size:11px; display:block; margin-bottom:2px;">Base Branch</label>
+                                            <input type="text" name="default_branch" value="{{ $repo['default_branch'] }}" maxlength="100" placeholder="main" class="form-control" style="width:100%; font-size:12px; padding:4px 6px; margin:0; height:auto;" />
+                                        </div>
+                                        <div style="flex:2 1 220px; min-width:180px;">
+                                            <label style="font-size:11px; display:block; margin-bottom:2px;">Auto-Match Keywords (comma-separated)</label>
+                                            <input type="text" name="match_tags" value="{{ $repo['match_tags'] ?? '' }}" maxlength="255" placeholder="e.g. frontend,app,ios,android" class="form-control" style="width:100%; font-size:12px; padding:4px 6px; margin:0; height:auto;" />
+                                        </div>
+                                        <div style="flex:0 0 auto; display:flex; gap:6px;">
+                                            <button type="submit" class="btn btn-primary btn-xs" style="padding:5px 10px;">Save</button>
+                                            <button type="button" class="btn btn-outline btn-xs" style="padding:5px 10px;" onclick="document.getElementById('{{ $editRowId }}').style.display='none';">Cancel</button>
+                                        </div>
                                     </form>
                                 </td>
                             </tr>
@@ -66,7 +117,7 @@
             @endif
         </div>
 
-        <div class="col-md-5">
+        <div class="col-md-4">
             <h5 style="margin-bottom:10px;">Bind Repository</h5>
             <form method="post" action="{{ $baseUrl }}/githubpr/project/{{ $projectId }}/repos" style="border:1px solid var(--main-border-color, #e5e7eb); border-radius:6px; padding:12px;">
                 @if (count($availableRepos) > 0)
@@ -85,12 +136,23 @@
 
                 <div class="form-group" style="margin-bottom:10px;">
                     <label for="githubpr_repo_custom">Or enter <code>owner/repo</code> manually</label>
-                    <input type="text" id="githubpr_repo_custom" name="repo_full_name_custom" class="form-control" placeholder="Hyakunousha/h-musubi" style="width:100%;" />
+                    <input type="text" id="githubpr_repo_custom" name="repo_full_name_custom" class="form-control" placeholder="Hyakunousha/CRM_APP_HK" style="width:100%;" />
                 </div>
 
                 <div class="form-group" style="margin-bottom:10px;">
                     <label for="githubpr_default_branch">Default Base Branch</label>
                     <input type="text" id="githubpr_default_branch" name="default_branch" value="main" class="form-control" style="width:100%;" />
+                </div>
+
+                <div class="form-group" style="margin-bottom:10px;">
+                    <label for="githubpr_repo_label">Short Label / Role <small style="color:#6b7280;">(optional)</small></label>
+                    <input type="text" id="githubpr_repo_label" name="repo_label" maxlength="50" class="form-control" placeholder="e.g. Backend, Frontend, App, POS" style="width:100%;" />
+                </div>
+
+                <div class="form-group" style="margin-bottom:10px;">
+                    <label for="githubpr_match_tags">Auto-Match Keywords <small style="color:#6b7280;">(optional)</small></label>
+                    <input type="text" id="githubpr_match_tags" name="match_tags" maxlength="255" class="form-control" placeholder="e.g. frontend,app,ios,android" style="width:100%;" />
+                    <small style="color:#6b7280; display:block;">Matches ticket tags &amp; headline prefixes like <code>[Frontend]</code>.</small>
                 </div>
 
                 <div class="form-group" style="margin-bottom:12px;">
@@ -129,7 +191,7 @@
                                 'on_open' => 'When Draft PR Opened',
                                 'on_review' => 'When PR Opened / Ready for Review',
                                 'on_changes' => 'When Changes Requested',
-                                'on_merge' => 'When ALL Linked PRs Merged',
+                                'on_merge' => 'When All Active Linked PRs Merged',
                             ];
                         @endphp
                         @foreach ($triggers as $field => $label)

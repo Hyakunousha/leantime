@@ -194,6 +194,23 @@ class ReferenceParser
     }
 
     /**
+     * Validate a Git branch name (safe for GitHub refs, URLs, and copyable git commands).
+     */
+    public static function isValidBranchName(string $branch): bool
+    {
+        $trimmed = trim($branch);
+        if ($trimmed === '' || strlen($trimmed) > 255) {
+            return false;
+        }
+
+        if (str_contains($trimmed, '..') || str_starts_with($trimmed, '/') || str_ends_with($trimmed, '/') || str_starts_with($trimmed, '-')) {
+            return false;
+        }
+
+        return (bool) preg_match('/^[A-Za-z0-9._\/-]+$/', $trimmed);
+    }
+
+    /**
      * Build a GitHub Compare / New PR URL pre-filled with type-prefixed title and clickable task link body.
      */
     public static function buildCreatePrUrl(
@@ -231,7 +248,7 @@ class ReferenceParser
     }
 
     /**
-     * Build a GitHub Pull Requests search URL filtered by `LT-<id>`.
+     * Build a GitHub Pull Requests search URL filtered by `LT-<id>` for a single repository.
      */
     public static function buildSearchPrsUrl(
         string $repoFullName,
@@ -244,6 +261,41 @@ class ReferenceParser
         ]);
 
         return sprintf('%s/%s/pulls?%s', $webBase, $repoFullName, $query);
+    }
+
+    /**
+     * Build a GitHub organization-wide Pull Requests search URL filtered by `LT-<id>`.
+     * Useful for multi-repo projects (e.g. backend + frontend repos under the same org).
+     */
+    public static function buildOrgSearchPrsUrl(
+        string $orgOrOwner,
+        int $ticketId,
+        string $githubWebBaseUrl = 'https://github.com'
+    ): string {
+        $webBase = rtrim($githubWebBaseUrl, '/');
+        $query = http_build_query([
+            'q' => sprintf('is:pr org:%s LT-%d', trim($orgOrOwner), $ticketId),
+        ]);
+
+        return sprintf('%s/pulls?%s', $webBase, $query);
+    }
+
+    /**
+     * Build a ready-to-copy local git checkout command for an existing remote branch
+     * or a new branch cut cleanly from `origin/<baseBranch>`.
+     */
+    public static function buildGitCheckoutCommand(
+        ?string $existingBranch,
+        string $suggestedBranch,
+        string $baseBranch = 'main'
+    ): string {
+        if ($existingBranch !== null && trim($existingBranch) !== '') {
+            return 'git fetch origin && git checkout '.trim($existingBranch);
+        }
+
+        $base = trim($baseBranch) !== '' ? trim($baseBranch) : 'main';
+
+        return sprintf('git fetch origin && git checkout -b %s origin/%s', trim($suggestedBranch), $base);
     }
 
     /**

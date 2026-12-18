@@ -6,16 +6,19 @@ use Illuminate\Http\Request;
 use Leantime\Domain\Auth\Models\Roles;
 use Leantime\Domain\Projects\Services\Projects as ProjectService;
 use Leantime\Plugins\GithubPr\Repositories\ProjectRepoRepository;
+use Leantime\Plugins\GithubPr\Repositories\TicketRepoRepository;
 use Leantime\Plugins\GithubPr\Services\ReferenceParser;
+use Leantime\Plugins\GithubPr\Services\RepoResolver;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 
 /**
- * Handles Project Settings -> GitHub tab form actions (bind/unbind repo, default repo, automation rules).
+ * Handles Project Settings -> GitHub tab form actions (bind/update/unbind repo, default repo, automation rules).
  */
 class ProjectSettings
 {
     public function __construct(
         private readonly ProjectRepoRepository $projectRepoRepo,
+        private readonly TicketRepoRepository $ticketRepoRepo,
         private readonly ProjectService $projectService,
     ) {}
 
@@ -31,18 +34,55 @@ class ProjectSettings
         $repo = preg_replace('/\.git$/i', '', trim($repo, '/')) ?? $repo;
         $defaultBranch = trim((string) $request->input('default_branch', 'main')) ?: 'main';
         $isDefault = (bool) $request->boolean('is_default');
+        $repoLabel = RepoResolver::sanitizeLabel((string) $request->input('repo_label', ''));
+        $matchTags = RepoResolver::normalizeMatchTags((string) $request->input('match_tags', ''));
 
         if (! ReferenceParser::isValidRepoFullName($repo)) {
             return $this->redirectProjectTab($projectId, 'Invalid repository format. Use owner/repo (e.g. Hyakunousha/h-musubi).', 'error');
+        }
+
+        if (! ReferenceParser::isValidBranchName($defaultBranch)) {
+            return $this->redirectProjectTab($projectId, 'Invalid base branch name. Use letters, numbers, -, _, /, or . only.', 'error');
         }
 
         $existingDefault = $this->projectRepoRepo->getDefaultForProject($projectId);
         $branchTemplate = $existingDefault['branch_template'] ?? ReferenceParser::DEFAULT_BRANCH_TEMPLATE;
         $autoConfig = is_array($existingDefault['auto_status_config'] ?? null) ? $existingDefault['auto_status_config'] : [];
 
-        $this->projectRepoRepo->upsert($projectId, $repo, $defaultBranch, $isDefault, $branchTemplate, $autoConfig);
+        $this->projectRepoRepo->upsert(
+            $projectId,
+            $repo,
+            $defaultBranch,
+            $isDefault,
+            $branchTemplate,
+            $autoConfig,
+            $repoLabel,
+            $matchTags !== '' ? $matchTags : null
+        );
 
         return $this->redirectProjectTab($projectId, sprintf('Bound repository %s (%s).', $repo, $defaultBranch), 'success');
+    }
+
+    public function updateRepo(Request $request, int $projectId, int $bindingId): RedirectResponse
+    {
+        if (! $this->canManageProject($projectId)) {
+            return $this->redirectProjectTab($projectId, 'Permission denied.', 'error');
+        }
+
+        $defaultBranch = trim((string) $request->input('default_branch', 'main')) ?: 'main';
+        if (! ReferenceParser::isValidBranchName($defaultBranch)) {
+            return $this->redirectProjectTab($projectId, 'Invalid base branch name. Use letters, numbers, -, _, /, or . only.', 'error');
+        }
+
+        $repoLabel = RepoResolver::sanitizeLabel((string) $request->input('repo_label', ''));
+        $matchTags = RepoResolver::normalizeMatchTags((string) $request->input('match_tags', ''));
+
+        $updated = $this->projectRepoRepo->updateBinding($projectId, $bindingId, $defaultBranch, $repoLabel, $matchTags);
+        if (! $updated) {
+            return $this->redirectProjectTab($projectId, 'Repository binding not found.', 'error');
+        }
+
+        return $this->redirectProjectTab($projectId, 'Repository settings updated.', 'success');
     }
 
     public function setDefaultRepo(Request $request, int $projectId, int $bindingId): RedirectResponse
@@ -62,7 +102,10 @@ class ProjectSettings
             return $this->redirectProjectTab($projectId, 'Permission denied.', 'error');
         }
 
-        $this->projectRepoRepo->delete($projectId, $bindingId);
+        $removedRepo = $this->projectRepoRepo->delete($projectId, $bindingId);
+        if ($removedRepo !== null) {
+            $this->ticketRepoRepo->clearByProjectAndRepo($projectId, $removedRepo);
+        }
 
         return $this->redirectProjectTab($projectId, 'Repository unbound from project.', 'success');
     }

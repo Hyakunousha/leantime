@@ -11,6 +11,22 @@
         closed: 'background:#f3f4f6;color:#6b7280;border:1px solid #d1d5db;'
     };
 
+    function createPillElement(pill) {
+        var el = document.createElement(pill.url ? 'a' : 'span');
+        if (pill.url) {
+            el.href = pill.url;
+            el.target = '_blank';
+            el.rel = 'noopener noreferrer';
+            el.addEventListener('click', function (e) { e.stopPropagation(); });
+        }
+        el.textContent = pill.label;
+        if (pill.title) {
+            el.title = pill.title;
+        }
+        el.style.cssText = 'display:inline-block;font-size:11px;font-weight:600;line-height:1.3;padding:2px 7px;border-radius:10px;text-decoration:none;' + (toneStyles[pill.tone] || toneStyles.open);
+        return el;
+    }
+
     function injectKanbanPrBadges() {
         Object.keys(badges).forEach(function (ticketId) {
             var card = document.getElementById('ticket_' + ticketId);
@@ -24,19 +40,17 @@
 
             var wrap = document.createElement('div');
             wrap.className = 'githubpr-kanban-badge';
-            wrap.style.cssText = 'margin:4px 0 6px 0;';
+            wrap.style.cssText = 'margin:4px 0 6px 0;display:flex;flex-wrap:wrap;gap:4px;';
 
-            var el = document.createElement(meta.url ? 'a' : 'span');
-            if (meta.url) {
-                el.href = meta.url;
-                el.target = '_blank';
-                el.rel = 'noopener noreferrer';
-                el.addEventListener('click', function (e) { e.stopPropagation(); });
-            }
-            el.textContent = meta.label;
-            el.style.cssText = 'display:inline-block;font-size:11px;font-weight:600;line-height:1.3;padding:2px 7px;border-radius:10px;text-decoration:none;' + (toneStyles[meta.tone] || toneStyles.open);
+            var items = Array.isArray(meta.pills) && meta.pills.length > 0
+                ? meta.pills
+                : [{ label: meta.label, tone: meta.tone, url: meta.url, title: meta.title }];
 
-            wrap.appendChild(el);
+            items.forEach(function (pill) {
+                if (pill && pill.label) {
+                    wrap.appendChild(createPillElement(pill));
+                }
+            });
 
             var content = card.querySelector('.kanbanCardContent');
             if (content && content.parentNode) {

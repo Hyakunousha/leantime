@@ -9,11 +9,13 @@ use Leantime\Domain\Projects\Services\Projects as ProjectService;
 use Leantime\Plugins\GithubPr\Repositories\BranchRepository;
 use Leantime\Plugins\GithubPr\Repositories\PrRepository;
 use Leantime\Plugins\GithubPr\Repositories\ProjectRepoRepository;
+use Leantime\Plugins\GithubPr\Repositories\TicketRepoRepository;
 use Leantime\Plugins\GithubPr\Repositories\UserTokenRepository;
 use Leantime\Plugins\GithubPr\Services\GithubAppConfig;
 use Leantime\Plugins\GithubPr\Services\GithubUserClient;
 use Leantime\Plugins\GithubPr\Services\PrSyncService;
 use Leantime\Plugins\GithubPr\Services\ReferenceParser;
+use Leantime\Plugins\GithubPr\Services\RepoResolver;
 use Leantime\Plugins\GithubPr\Services\TicketStatusService;
 use RuntimeException;
 
@@ -29,6 +31,7 @@ class TicketPanel
     public function __construct(
         private readonly GithubAppConfig $config,
         private readonly ProjectRepoRepository $projectRepoRepo,
+        private readonly TicketRepoRepository $ticketRepoRepo,
         private readonly BranchRepository $branchRepo,
         private readonly PrRepository $prRepo,
         private readonly UserTokenRepository $userTokenRepo,
@@ -41,6 +44,40 @@ class TicketPanel
     public function show(int $ticketId): Response
     {
         return $this->renderPanelResponse($ticketId);
+    }
+
+    /**
+     * Persist (or reset to auto-detection) the active target repository for a ticket.
+     */
+    public function setTargetRepo(Request $request, int $ticketId): Response
+    {
+        $ticket = $this->authorizeTicket($ticketId);
+        if ($ticket === null || ! $this->canEditTicketMetadata()) {
+            return new Response('Forbidden', 403);
+        }
+
+        $repo = trim((string) $request->input('repo_full_name', ''));
+        $userId = (int) session('userdata.id');
+
+        if ($repo === '' || $repo === '__auto__') {
+            $this->ticketRepoRepo->clearRepoForTicket($ticketId);
+
+            return $this->renderPanelResponse($ticketId, 'Target repository reset to automatic detection.', 'success');
+        }
+
+        $binding = $this->projectRepoRepo->findByProjectAndRepo($ticket['projectId'], $repo);
+        if ($binding === null) {
+            return $this->renderPanelResponse($ticketId, 'Selected repository is not bound to this project.', 'error');
+        }
+
+        $this->ticketRepoRepo->setRepoForTicket($ticketId, $repo, $userId);
+        $label = RepoResolver::resolveLabel($binding);
+
+        return $this->renderPanelResponse(
+            $ticketId,
+            sprintf('Target repository set to %s (%s).', $label, $repo),
+            'success'
+        );
     }
 
     public function createBranch(Request $request, int $ticketId): Response
@@ -60,13 +97,20 @@ class TicketPanel
             return $this->renderPanelResponse($ticketId, 'Selected repository is not bound to this project.', 'error');
         }
 
-        if ($branchName === '' || ! preg_match('/^[A-Za-z0-9._\/-]+$/', $branchName) || str_contains($branchName, '..')) {
+        if (! ReferenceParser::isValidBranchName($baseBranch)) {
+            return $this->renderPanelResponse($ticketId, 'Invalid base branch name. Use letters, numbers, -, _, /, or . only.', 'error');
+        }
+
+        if (! ReferenceParser::isValidBranchName($branchName)) {
             return $this->renderPanelResponse($ticketId, 'Invalid branch name. Use letters, numbers, -, _, /, or . only.', 'error');
         }
 
         try {
             $this->userClient->createBranch($userId, $repo, $baseBranch, $branchName);
             $this->branchRepo->upsert($ticketId, $repo, $branchName, $baseBranch, $userId);
+            if ($this->ticketRepoRepo->getRepoForTicket($ticketId) !== null) {
+                $this->ticketRepoRepo->setRepoForTicket($ticketId, $repo, $userId);
+            }
 
             return $this->renderPanelResponse(
                 $ticketId,
@@ -98,8 +142,12 @@ class TicketPanel
             return $this->renderPanelResponse($ticketId, 'Selected repository is not bound to this project.', 'error');
         }
 
-        if ($headBranch === '') {
-            return $this->renderPanelResponse($ticketId, 'Please enter the source (head) branch name.', 'error');
+        if (! ReferenceParser::isValidBranchName($headBranch)) {
+            return $this->renderPanelResponse($ticketId, 'Invalid source (head) branch name. Use letters, numbers, -, _, /, or . only.', 'error');
+        }
+
+        if (! ReferenceParser::isValidBranchName($baseBranch)) {
+            return $this->renderPanelResponse($ticketId, 'Invalid base branch name. Use letters, numbers, -, _, /, or . only.', 'error');
         }
 
         if ($title === '') {
@@ -142,6 +190,9 @@ class TicketPanel
                 }
 
                 $this->branchRepo->upsert($ticketId, $repo, $headBranch, $baseBranch, $userId);
+                if ($this->ticketRepoRepo->getRepoForTicket($ticketId) !== null) {
+                    $this->ticketRepoRepo->setRepoForTicket($ticketId, $repo, $userId);
+                }
                 $this->statusService->handlePrLifecycleEvent($ticketId, $repo, $draft ? 'opened' : 'ready_for_review', $snapshot);
             }
 
@@ -330,15 +381,25 @@ class TicketPanel
                 'ticket' => null,
                 'projectRepos' => [],
                 'defaultRepo' => null,
+                'targetRepo' => null,
+                'targetRepoSource' => 'none',
+                'isMultiRepo' => false,
                 'branches' => [],
                 'prs' => [],
                 'createPrUrl' => null,
                 'searchPrsUrl' => null,
+                'aiPrompt' => null,
+                'gitCmd' => '',
                 'suggestedBranch' => '',
+                'activeHeadDefault' => '',
+                'activeBaseBranch' => 'main',
+                'defaultPrTitle' => '',
+                'defaultPrBody' => '',
                 'isAppConfigured' => $this->config->isAppConfigured(),
                 'isOAuthConfigured' => $this->userClient->isOAuthConfigured(),
                 'userGithub' => null,
                 'canCreateBranch' => false,
+                'canPinTargetRepo' => false,
                 'flashMessage' => $flashMessage,
                 'flashType' => $flashType,
             ];
@@ -350,8 +411,22 @@ class TicketPanel
 
         $projectRepos = $this->projectRepoRepo->getByProject($ticket['projectId']);
         $defaultRepo = $projectRepos[0] ?? null;
+        $isMultiRepo = count($projectRepos) > 1;
+        $repoLabelMap = RepoResolver::buildRepoLabelMap($projectRepos);
+        $explicitRepo = $this->ticketRepoRepo->getRepoForTicket($ticketId);
         $branches = $this->branchRepo->getActiveByTicket($ticketId);
         $prs = $this->prRepo->getByTicket($ticketId);
+
+        $resolution = RepoResolver::resolveTargetRepo(
+            $projectRepos,
+            $explicitRepo,
+            $prs,
+            $branches,
+            $ticket['headline'],
+            $ticket['tags']
+        );
+        $targetRepo = $resolution['repo'];
+        $targetRepoSource = $resolution['source'];
 
         // Fetch cached user permissions once per distinct repository in this ticket view.
         $repoPermMap = [];
@@ -368,11 +443,17 @@ class TicketPanel
             }
         }
 
+        $prBranchKeys = [];
         foreach ($prs as &$pr) {
             $repoName = (string) $pr['repo_full_name'];
             $perms = $repoPermMap[$repoName] ?? ['can_push' => false, 'can_merge' => false, 'accessible' => false];
             $pr['_can_write'] = $isUserConnected && ! empty($perms['can_push']);
             $pr['_merge_guard'] = GithubUserClient::evaluateMergeGuard($isUserConnected, $perms, $pr);
+            $pr['_repo_label'] = RepoResolver::lookupRepoLabel($repoLabelMap, $repoName);
+
+            if (($pr['state'] ?? '') !== 'closed') {
+                $prBranchKeys[strtolower($repoName).'|'.(string) ($pr['head_branch'] ?? '')] = true;
+            }
         }
         unset($pr);
 
@@ -392,34 +473,82 @@ class TicketPanel
         $defaultPrTitle = ReferenceParser::buildPrTitle($ticketId, $ticket['headline'], $ticket['type']);
         $defaultPrBody = ReferenceParser::buildPrBody($ticketId, $ticket['type'], $this->config->getAppBaseUrl());
 
-        $createPrUrl = null;
-        $searchPrsUrl = null;
-        $aiPrompt = null;
-        if ($defaultRepo !== null) {
-            $activeHeadBranch = $branches[0]['branch_name'] ?? null;
-            $activeRepo = $branches[0]['repo_full_name'] ?? $defaultRepo['repo_full_name'];
-            $activeBase = $branches[0]['base_branch'] ?? $defaultRepo['default_branch'];
+        $branchesByRepo = RepoResolver::indexBranchesByRepo($branches);
 
-            $createPrUrl = ReferenceParser::buildCreatePrUrl(
-                (string) $activeRepo,
-                (string) $activeBase,
-                $activeHeadBranch !== null ? (string) $activeHeadBranch : null,
+        foreach ($projectRepos as &$r) {
+            $rName = (string) $r['repo_full_name'];
+            $rKey = strtolower($rName);
+            $repoBranches = $branchesByRepo[$rKey] ?? [];
+            $r['_display_label'] = RepoResolver::resolveLabel($r);
+            $r['_active_branch'] = $repoBranches !== [] ? (string) $repoBranches[0]['branch_name'] : $suggestedBranch;
+            $r['_active_base'] = ($repoBranches !== [] && trim((string) ($repoBranches[0]['base_branch'] ?? '')) !== '')
+                ? (string) $repoBranches[0]['base_branch']
+                : (string) $r['default_branch'];
+            $r['_can_push'] = $isUserConnected && ! empty(($repoPermMap[$rName] ?? [])['can_push']);
+        }
+        unset($r);
+
+        foreach ($branches as &$branch) {
+            $bRepo = (string) ($branch['repo_full_name'] ?? '');
+            $bName = (string) ($branch['branch_name'] ?? '');
+            $bBase = trim((string) ($branch['base_branch'] ?? 'main')) ?: 'main';
+            $branch['_repo_label'] = RepoResolver::lookupRepoLabel($repoLabelMap, $bRepo);
+            $branch['_git_cmd'] = ReferenceParser::buildGitCheckoutCommand($bName, $bName, $bBase);
+            $branch['_has_pr'] = isset($prBranchKeys[strtolower($bRepo).'|'.$bName]);
+            $branch['_create_pr_url'] = ReferenceParser::buildCreatePrUrl(
+                $bRepo,
+                $bBase,
+                $bName,
                 $ticketId,
                 $ticket['headline'],
                 $this->config->getAppBaseUrl(),
                 $this->config->getGithubWebBaseUrl(),
                 $ticket['type']
             );
-            $searchPrsUrl = ReferenceParser::buildSearchPrsUrl(
-                (string) $defaultRepo['repo_full_name'],
+        }
+        unset($branch);
+
+        $createPrUrl = null;
+        $searchPrsUrl = null;
+        $aiPrompt = null;
+        $gitCmd = '';
+        $activeHeadDefault = $suggestedBranch;
+        $activeBaseBranch = $targetRepo !== null ? (string) $targetRepo['default_branch'] : 'main';
+
+        if ($targetRepo !== null) {
+            $targetRepoName = (string) $targetRepo['repo_full_name'];
+            $targetKey = strtolower($targetRepoName);
+            $targetBranchRow = $branchesByRepo[$targetKey][0] ?? null;
+            $activeHeadBranch = $targetBranchRow !== null ? (string) $targetBranchRow['branch_name'] : null;
+            $activeBase = $targetBranchRow !== null && trim((string) ($targetBranchRow['base_branch'] ?? '')) !== ''
+                ? (string) $targetBranchRow['base_branch']
+                : (string) $targetRepo['default_branch'];
+
+            $activeHeadDefault = $activeHeadBranch ?? $suggestedBranch;
+            $activeBaseBranch = $activeBase;
+            $gitCmd = ReferenceParser::buildGitCheckoutCommand($activeHeadBranch, $suggestedBranch, $activeBase);
+
+            $createPrUrl = ReferenceParser::buildCreatePrUrl(
+                $targetRepoName,
+                $activeBase,
+                $activeHeadBranch,
                 $ticketId,
-                $this->config->getGithubWebBaseUrl()
+                $ticket['headline'],
+                $this->config->getAppBaseUrl(),
+                $this->config->getGithubWebBaseUrl(),
+                $ticket['type']
             );
+
+            $sharedOwner = $isMultiRepo ? RepoResolver::resolveSharedOwner($projectRepos) : null;
+            $searchPrsUrl = $sharedOwner !== null
+                ? ReferenceParser::buildOrgSearchPrsUrl($sharedOwner, $ticketId, $this->config->getGithubWebBaseUrl())
+                : ReferenceParser::buildSearchPrsUrl($targetRepoName, $ticketId, $this->config->getGithubWebBaseUrl());
+
             $aiPrompt = ReferenceParser::buildAiWorkPrompt(
                 $ticketId,
-                (string) $activeRepo,
-                (string) $activeBase,
-                $activeHeadBranch !== null ? (string) $activeHeadBranch : $suggestedBranch,
+                $targetRepoName,
+                $activeBase,
+                $activeHeadDefault,
                 $this->config->getAppBaseUrl(),
                 $ticket['type'],
                 $ticket['headline']
@@ -430,18 +559,25 @@ class TicketPanel
             'ticket' => $ticket,
             'projectRepos' => $projectRepos,
             'defaultRepo' => $defaultRepo,
+            'targetRepo' => $targetRepo,
+            'targetRepoSource' => $targetRepoSource,
+            'isMultiRepo' => $isMultiRepo,
             'branches' => $branches,
             'prs' => $prs,
             'createPrUrl' => $createPrUrl,
             'searchPrsUrl' => $searchPrsUrl,
             'aiPrompt' => $aiPrompt,
+            'gitCmd' => $gitCmd,
             'suggestedBranch' => $suggestedBranch,
+            'activeHeadDefault' => $activeHeadDefault,
+            'activeBaseBranch' => $activeBaseBranch,
             'defaultPrTitle' => $defaultPrTitle,
             'defaultPrBody' => $defaultPrBody,
             'isAppConfigured' => $this->config->isAppConfigured(),
             'isOAuthConfigured' => $this->userClient->isOAuthConfigured(),
             'userGithub' => $userGithub,
             'canCreateBranch' => $canCreateBranch,
+            'canPinTargetRepo' => $this->canEditTicketMetadata(),
             'flashMessage' => $flashMessage,
             'flashType' => $flashType,
         ];
@@ -460,7 +596,7 @@ class TicketPanel
     }
 
     /**
-     * @return array{id: int, projectId: int, status: int, headline: string}|null
+     * @return array{id: int, projectId: int, status: int, headline: string, type: string, tags: string}|null
      */
     private function authorizeTicket(int $ticketId): ?array
     {
@@ -485,5 +621,17 @@ class TicketPanel
         }
 
         return $ticket;
+    }
+
+    private function canEditTicketMetadata(): bool
+    {
+        $userId = (int) session('userdata.id');
+        $role = (string) session('userdata.role');
+
+        if ($userId <= 0) {
+            return false;
+        }
+
+        return ! in_array($role, [Roles::$readonly, Roles::$commenter], true);
     }
 }

@@ -3,6 +3,7 @@
     $ticketId = (int) $ticket['id'];
     $baseUrl = defined('BASE_URL') ? (string) BASE_URL : '';
     $panelId = 'githubpr-ticket-panel-'.$ticketId;
+    $switcherId = 'githubpr-repo-switcher-'.$ticketId;
     $linkInputId = 'githubpr-link-url-'.$ticketId;
     $branchBoxId = 'githubpr-branch-box-'.$ticketId;
     $branchRepoId = 'githubpr-branch-repo-'.$ticketId;
@@ -15,10 +16,22 @@
     $prTitleId = 'githubpr-pr-title-'.$ticketId;
     $prBodyId = 'githubpr-pr-body-'.$ticketId;
     $prDraftId = 'githubpr-pr-draft-'.$ticketId;
-    $activeHeadDefault = ! empty($branches) ? (string) $branches[0]['branch_name'] : $suggestedBranch;
-    $gitCmd = ! empty($branches)
-        ? 'git fetch origin && git checkout '.$branches[0]['branch_name']
-        : 'git checkout -b '.$suggestedBranch;
+
+    $activeRepoRow = $targetRepo ?? $defaultRepo;
+    $activeRepoName = $activeRepoRow !== null ? (string) $activeRepoRow['repo_full_name'] : '';
+    $activeRepoBase = $activeRepoRow !== null ? (string) $activeRepoRow['default_branch'] : 'main';
+    $effectivePrBase = ($activeBaseBranch ?? '') !== '' ? (string) $activeBaseBranch : $activeRepoBase;
+    $activeRepoLabel = $activeRepoRow !== null ? (string) ($activeRepoRow['display_label'] ?? $activeRepoRow['repo_full_name']) : '';
+    $activeHeadValue = ($activeHeadDefault ?? '') !== '' ? (string) $activeHeadDefault : (string) $suggestedBranch;
+    $gitCommandText = ($gitCmd ?? '') !== '' ? (string) $gitCmd : ('git checkout -b '.$suggestedBranch);
+    $repoSourceLabels = [
+        'explicit' => 'Pinned for this task',
+        'pr' => 'From linked PR',
+        'branch' => 'From linked branch',
+        'tag_match' => 'Auto-matched from task tags/title',
+        'default' => 'Project default',
+    ];
+    $targetSourceHint = $repoSourceLabels[$targetRepoSource ?? 'default'] ?? '';
 
     $stateStyleMap = [
         'draft' => 'background:#6b7280;color:#fff;',
@@ -41,16 +54,70 @@
 
 {{-- Rendered inside ticketDetails.blade.php (outer form). Zero nested forms allowed here: use HTMX attributes only. --}}
 <div id="{{ $panelId }}" class="githubpr-panel" style="margin-top:16px; border:1px solid var(--main-border-color, #e5e7eb); border-radius:6px; padding:12px; background:var(--secondary-background, #fff); box-sizing:border-box; max-width:100%; overflow:hidden;">
-    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:6px;">
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; gap:6px; flex-wrap:wrap;">
         <strong style="font-size:13px;">
             <i class="fa-brands fa-github" style="margin-right:4px;"></i> GitHub
         </strong>
-        @if ($defaultRepo !== null)
-            <span style="font-size:11px; color:#6b7280;" title="Default repository">
-                {{ $defaultRepo['repo_full_name'] }}
+        @if ($activeRepoRow !== null)
+            <span style="font-size:11px; color:#6b7280; word-break:break-all;" title="{{ $targetSourceHint !== '' ? $targetSourceHint : 'Target repository' }}">
+                {{ $activeRepoName }}
+                @if ($activeRepoBase !== '')
+                    <span style="opacity:0.8;">({{ $activeRepoBase }})</span>
+                @endif
             </span>
         @endif
     </div>
+
+    @if (! empty($isMultiRepo) && $activeRepoRow !== null)
+        <div id="{{ $switcherId }}" class="githubpr-repo-switcher" style="margin-bottom:10px; padding:7px 8px; border-radius:5px; background:rgba(0,0,0,0.025); border:1px solid rgba(0,0,0,0.06);">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:5px; font-size:11px; color:#6b7280;">
+                <span>Target Repo @if ($targetSourceHint !== '') &middot; <span style="color:#4b5563;">{{ $targetSourceHint }}</span> @endif</span>
+                @if (($targetRepoSource ?? '') === 'explicit' && ! empty($canPinTargetRepo))
+                    <button type="button"
+                            style="background:none; border:none; padding:0; font-size:11px; color:#2563eb; cursor:pointer; text-decoration:underline;"
+                            hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/target-repo"
+                            hx-vals='{"repo_full_name":"__auto__"}'
+                            hx-disabled-elt="#{{ $switcherId }} button"
+                            hx-target="#{{ $panelId }}"
+                            hx-swap="outerHTML">
+                        Reset Auto
+                    </button>
+                @endif
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                @foreach ($projectRepos as $r)
+                    @php
+                        $isSelectedRepo = strcasecmp((string) $r['repo_full_name'], $activeRepoName) === 0;
+                        $pillLabel = (string) ($r['_display_label'] ?? $r['repo_full_name']);
+                        $pillStyle = $isSelectedRepo
+                            ? 'background:#1d4ed8; color:#fff; border:1px solid #1d4ed8; font-weight:600;'
+                            : 'background:#fff; color:#374151; border:1px solid #d1d5db; font-weight:500;';
+                    @endphp
+                    @if (! empty($canPinTargetRepo))
+                        <button type="button"
+                                style="font-size:11px; padding:3px 8px; border-radius:12px; cursor:pointer; line-height:1.3; {{ $pillStyle }}"
+                                title="{{ $r['repo_full_name'] }} (base: {{ $r['default_branch'] }})"
+                                @if (! $isSelectedRepo)
+                                    hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/target-repo"
+                                    hx-vals="{{ json_encode(['repo_full_name' => (string) $r['repo_full_name']], JSON_THROW_ON_ERROR) }}"
+                                    hx-disabled-elt="#{{ $switcherId }} button"
+                                    hx-target="#{{ $panelId }}"
+                                    hx-swap="outerHTML"
+                                @else
+                                    disabled="disabled"
+                                @endif>
+                            {{ $pillLabel }}
+                        </button>
+                    @else
+                        <span style="font-size:11px; padding:3px 8px; border-radius:12px; line-height:1.3; {{ $pillStyle }}"
+                              title="{{ $r['repo_full_name'] }} (base: {{ $r['default_branch'] }})">
+                            {{ $pillLabel }}
+                        </span>
+                    @endif
+                @endforeach
+            </div>
+        </div>
+    @endif
 
     @if (! empty($flashMessage))
         <div style="font-size:12px; padding:6px 8px; border-radius:4px; margin-bottom:8px; {{ $flashType === 'error' ? 'background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;' : 'background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;' }}">
@@ -58,14 +125,20 @@
         </div>
     @endif
 
-    @if ($defaultRepo !== null)
+    @if ($activeRepoRow !== null)
         <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
             <a href="{{ $createPrUrl }}"
                target="_blank"
                rel="noopener noreferrer"
                class="btn btn-primary btn-sm"
-               style="font-size:12px; padding:4px 8px; text-decoration:none;">
-                <i class="fa fa-code-pull-request"></i> Create PR on GitHub
+               style="font-size:12px; padding:4px 8px; text-decoration:none;"
+               title="Open GitHub Compare page for {{ $activeRepoName }}">
+                <i class="fa fa-code-pull-request"></i>
+                @if (! empty($isMultiRepo))
+                    Create PR ({{ $activeRepoLabel }})
+                @else
+                    Create PR on GitHub
+                @endif
             </a>
 
             @if ($isOAuthConfigured)
@@ -107,7 +180,7 @@
                 <button type="button"
                         class="btn btn-outline btn-sm"
                         style="font-size:12px; padding:4px 8px;"
-                        title="Copy a ready-to-paste prompt for Cursor / Antigravity / Claude Code (uses Leantime MCP + git checkout)"
+                        title="Copy a ready-to-paste prompt for Cursor / Antigravity / Claude Code targeting {{ $activeRepoName }}"
                         onclick="navigator.clipboard && navigator.clipboard.writeText(@js($aiPrompt)); var orig = this.innerHTML; this.innerText='Prompt Copied'; setTimeout(() => { this.innerHTML = orig; }, 1500);">
                     <i class="fa fa-wand-magic-sparkles"></i> Copy AI Prompt
                 </button>
@@ -121,14 +194,18 @@
                     <select id="{{ $branchRepoId }}" name="branch_repo" style="width:100%; font-size:12px; padding:4px 28px 4px 8px; margin:0; height:auto; background-position:right 8px center;"
                             onchange="var opt = this.options[this.selectedIndex]; if (opt && opt.dataset.base) { document.getElementById('{{ $branchBaseId }}').value = opt.dataset.base; }">
                         @foreach ($projectRepos as $r)
-                            <option value="{{ $r['repo_full_name'] }}" data-base="{{ $r['default_branch'] }}">{{ $r['repo_full_name'] }}</option>
+                            <option value="{{ $r['repo_full_name'] }}"
+                                    data-base="{{ $r['default_branch'] }}"
+                                    {{ strcasecmp((string) $r['repo_full_name'], $activeRepoName) === 0 ? 'selected' : '' }}>
+                                {{ ! empty($isMultiRepo) ? '['.($r['_display_label'] ?? $r['repo_full_name']).'] ' : '' }}{{ $r['repo_full_name'] }}{{ empty($r['_can_push']) ? ' (read-only)' : '' }}
+                            </option>
                         @endforeach
                     </select>
                 </div>
                 <div style="display:flex; gap:6px; margin-bottom:6px;">
                     <div style="flex:0 0 38%;">
                         <label for="{{ $branchBaseId }}" style="font-size:11px; display:block; margin-bottom:2px;">Base</label>
-                        <input type="text" id="{{ $branchBaseId }}" name="branch_base" value="{{ $defaultRepo['default_branch'] }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
+                        <input type="text" id="{{ $branchBaseId }}" name="branch_base" value="{{ $activeRepoBase }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
                     </div>
                     <div style="flex:1; min-width:0;">
                         <label for="{{ $branchNameId }}" style="font-size:11px; display:block; margin-bottom:2px;">New Branch</label>
@@ -140,6 +217,7 @@
                         style="font-size:11px; padding:3px 8px;"
                         hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/branches"
                         hx-include="#{{ $branchRepoId }}, #{{ $branchBaseId }}, #{{ $branchNameId }}"
+                        hx-disabled-elt="this"
                         hx-target="#{{ $panelId }}"
                         hx-swap="outerHTML">
                     Create Remote Branch
@@ -150,20 +228,25 @@
                 <div style="margin-bottom:6px;">
                     <label for="{{ $prRepoId }}" style="font-size:11px; display:block; margin-bottom:2px;">Repository</label>
                     <select id="{{ $prRepoId }}" name="pr_repo" style="width:100%; font-size:12px; padding:4px 28px 4px 8px; margin:0; height:auto; background-position:right 8px center;"
-                            onchange="var opt = this.options[this.selectedIndex]; if (opt && opt.dataset.base) { document.getElementById('{{ $prBaseId }}').value = opt.dataset.base; }">
+                            onchange="var opt = this.options[this.selectedIndex]; if (opt) { if (opt.dataset.base) { document.getElementById('{{ $prBaseId }}').value = opt.dataset.base; } if (opt.dataset.head) { document.getElementById('{{ $prHeadId }}').value = opt.dataset.head; } }">
                         @foreach ($projectRepos as $r)
-                            <option value="{{ $r['repo_full_name'] }}" data-base="{{ $r['default_branch'] }}">{{ $r['repo_full_name'] }}</option>
+                            <option value="{{ $r['repo_full_name'] }}"
+                                    data-base="{{ $r['_active_base'] ?? $r['default_branch'] }}"
+                                    data-head="{{ $r['_active_branch'] ?? $suggestedBranch }}"
+                                    {{ strcasecmp((string) $r['repo_full_name'], $activeRepoName) === 0 ? 'selected' : '' }}>
+                                {{ ! empty($isMultiRepo) ? '['.($r['_display_label'] ?? $r['repo_full_name']).'] ' : '' }}{{ $r['repo_full_name'] }}{{ empty($r['_can_push']) ? ' (read-only)' : '' }}
+                            </option>
                         @endforeach
                     </select>
                 </div>
                 <div style="display:flex; gap:6px; margin-bottom:6px;">
                     <div style="flex:1; min-width:0;">
                         <label for="{{ $prHeadId }}" style="font-size:11px; display:block; margin-bottom:2px;">Head Branch (pushed)</label>
-                        <input type="text" id="{{ $prHeadId }}" name="pr_head" value="{{ $activeHeadDefault }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
+                        <input type="text" id="{{ $prHeadId }}" name="pr_head" value="{{ $activeHeadValue }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
                     </div>
                     <div style="flex:0 0 36%;">
                         <label for="{{ $prBaseId }}" style="font-size:11px; display:block; margin-bottom:2px;">Base Branch</label>
-                        <input type="text" id="{{ $prBaseId }}" name="pr_base" value="{{ $defaultRepo['default_branch'] }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
+                        <input type="text" id="{{ $prBaseId }}" name="pr_base" value="{{ $effectivePrBase }}" style="width:100%; font-size:12px; padding:3px 6px; margin:0;" />
                     </div>
                 </div>
                 <div style="margin-bottom:6px;">
@@ -183,6 +266,7 @@
                             style="font-size:11px; padding:3px 8px;"
                             hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs"
                             hx-include="#{{ $prRepoId }}, #{{ $prHeadId }}, #{{ $prBaseId }}, #{{ $prTitleId }}, #{{ $prBodyId }}, #{{ $prDraftId }}"
+                            hx-disabled-elt="this"
                             hx-target="#{{ $panelId }}"
                             hx-swap="outerHTML">
                         Create PR
@@ -192,12 +276,17 @@
         @endif
 
         <div style="margin-bottom:10px; padding:6px 8px; border-radius:4px; background:rgba(0,0,0,0.03); border:1px solid rgba(0,0,0,0.06); font-size:11px; max-width:100%; overflow:hidden;">
+            @if (! empty($isMultiRepo))
+                <div style="font-size:10px; color:#6b7280; margin-bottom:3px;">
+                    <strong>[{{ $activeRepoLabel }}]</strong> {{ $activeRepoName }}
+                </div>
+            @endif
             <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px; min-width:0;">
-                <code style="flex:1; min-width:0; white-space:normal; overflow-wrap:anywhere; word-break:break-word; background:transparent; border:none; padding:0; color:#374151; font-size:11px; line-height:1.45;">{{ $gitCmd }}</code>
+                <code style="flex:1; min-width:0; white-space:normal; overflow-wrap:anywhere; word-break:break-word; background:transparent; border:none; padding:0; color:#374151; font-size:11px; line-height:1.45;">{{ $gitCommandText }}</code>
                 <button type="button"
                         class="btn btn-xs btn-outline"
                         style="font-size:11px; padding:2px 8px; flex-shrink:0; white-space:nowrap;"
-                        onclick="navigator.clipboard && navigator.clipboard.writeText(@js($gitCmd)); this.innerText='Copied'; setTimeout(() => { this.innerText='Copy'; }, 1500);">
+                        onclick="navigator.clipboard && navigator.clipboard.writeText(@js($gitCommandText)); this.innerText='Copied'; setTimeout(() => { this.innerText='Copy'; }, 1500);">
                     Copy
                 </button>
             </div>
@@ -207,6 +296,50 @@
             No GitHub repository bound to this project yet.
             <a href="{{ $baseUrl }}/projects/showProject/{{ $ticket['projectId'] }}#githubpr">Bind a repo in Project Settings</a>.
         </p>
+    @endif
+
+    @if (count($branches) > 0)
+        <div style="margin-bottom:10px;">
+            <div style="font-size:11px; font-weight:600; color:#4b5563; margin-bottom:4px;">
+                <i class="fa fa-code-branch" style="margin-right:3px;"></i> Linked Branches ({{ count($branches) }})
+            </div>
+            <div style="display:flex; flex-direction:column; gap:5px;">
+                @foreach ($branches as $branch)
+                    @php
+                        $branchCmd = (string) ($branch['_git_cmd'] ?? ('git fetch origin && git checkout '.$branch['branch_name']));
+                    @endphp
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:4px 7px; border:1px solid rgba(0,0,0,0.08); border-radius:4px; font-size:11px; background:rgba(0,0,0,0.015);">
+                        <div style="min-width:0; flex:1; word-break:break-word;">
+                            @if (! empty($isMultiRepo))
+                                <span style="display:inline-block; font-size:10px; font-weight:600; padding:1px 5px; border-radius:3px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; margin-right:4px;" title="{{ $branch['repo_full_name'] }}">
+                                    {{ $branch['_repo_label'] ?? $branch['repo_full_name'] }}
+                                </span>
+                            @endif
+                            <code style="background:transparent; border:none; padding:0; font-size:11px; color:#111827;">{{ $branch['branch_name'] }}</code>
+                            <span style="color:#6b7280;">&rarr; {{ $branch['base_branch'] }}</span>
+                        </div>
+                        <div style="display:flex; gap:4px; flex-shrink:0;">
+                            <button type="button"
+                                    class="btn btn-xs btn-outline"
+                                    style="font-size:10px; padding:1px 6px;"
+                                    title="Copy checkout command"
+                                    onclick="navigator.clipboard && navigator.clipboard.writeText(@js($branchCmd)); this.innerText='Copied'; setTimeout(() => { this.innerText='Copy'; }, 1500);">
+                                Copy
+                            </button>
+                            @if (empty($branch['_has_pr']) && ! empty($branch['_create_pr_url']))
+                                <a href="{{ $branch['_create_pr_url'] }}"
+                                   target="_blank"
+                                   rel="noopener noreferrer"
+                                   class="btn btn-xs btn-primary"
+                                   style="font-size:10px; padding:1px 6px; text-decoration:none;">
+                                    Open PR
+                                </a>
+                            @endif
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </div>
     @endif
 
     @if (count($prs) > 0)
@@ -223,12 +356,19 @@
                 @endphp
                 <div style="border:1px solid var(--main-border-color, #e5e7eb); border-radius:5px; padding:8px; font-size:12px;">
                     <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:6px; margin-bottom:4px;">
-                        <a href="{{ $pr['url'] }}"
-                           target="_blank"
-                           rel="noopener noreferrer"
-                           style="font-weight:600; word-break:break-word; text-decoration:none;">
-                            {{ $pr['repo_full_name'] }}#{{ $pr['pr_number'] }} — {{ $pr['title'] }}
-                        </a>
+                        <div style="min-width:0; flex:1;">
+                            @if (! empty($isMultiRepo) && ! empty($pr['_repo_label']))
+                                <span style="display:inline-block; font-size:10px; font-weight:600; padding:1px 5px; border-radius:3px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; margin-right:4px; vertical-align:middle;" title="{{ $pr['repo_full_name'] }}">
+                                    {{ $pr['_repo_label'] }}
+                                </span>
+                            @endif
+                            <a href="{{ $pr['url'] }}"
+                               target="_blank"
+                               rel="noopener noreferrer"
+                               style="font-weight:600; word-break:break-word; text-decoration:none;">
+                                {{ $pr['repo_full_name'] }}#{{ $pr['pr_number'] }} — {{ $pr['title'] }}
+                            </a>
+                        </div>
                         <span style="font-size:10px; font-weight:600; text-transform:uppercase; padding:2px 6px; border-radius:10px; flex-shrink:0; {{ $stateStyle }}">
                             {{ $pr['state'] }}
                         </span>
@@ -290,7 +430,8 @@
                                         style="font-size:11px; padding:2px 7px; background:#7c3aed; border-color:#7c3aed;"
                                         hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs/{{ $pr['id'] }}/merge"
                                         hx-include="#{{ $mergeSelectId }}"
-                                        hx-confirm="Merge {{ $pr['repo_full_name'] }}#{{ $pr['pr_number'] }} using your GitHub account (@{{ $userGithub['github_login'] }})?"
+                                        hx-confirm="Merge {{ $pr['repo_full_name'] }}#{{ $pr['pr_number'] }} using your GitHub account (&#64;{{ $userGithub['github_login'] ?? '' }})?"
+                                        hx-disabled-elt="this"
                                         hx-target="#{{ $panelId }}"
                                         hx-swap="outerHTML">
                                     Merge PR
@@ -311,6 +452,7 @@
                                         style="font-size:11px; padding:2px 6px;"
                                         hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs/{{ $pr['id'] }}/draft"
                                         hx-vals='{"draft": {{ $pr['state'] === 'draft' ? '0' : '1' }}}'
+                                        hx-disabled-elt="this"
                                         hx-target="#{{ $panelId }}"
                                         hx-swap="outerHTML">
                                     {{ $pr['state'] === 'draft' ? 'Ready for Review' : 'Convert to Draft' }}
@@ -321,6 +463,7 @@
                                         style="font-size:11px; padding:2px 6px; color:#b91c1c;"
                                         hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs/{{ $pr['id'] }}/close"
                                         hx-confirm="Close {{ $pr['repo_full_name'] }}#{{ $pr['pr_number'] }} on GitHub?"
+                                        hx-disabled-elt="this"
                                         hx-target="#{{ $panelId }}"
                                         hx-swap="outerHTML">
                                     Close PR
@@ -335,6 +478,7 @@
                                     class="btn btn-xs btn-outline"
                                     style="font-size:11px; padding:2px 6px;"
                                     hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs/{{ $pr['id'] }}/refresh"
+                                    hx-disabled-elt="this"
                                     hx-target="#{{ $panelId }}"
                                     hx-swap="outerHTML">
                                 <i class="fa fa-sync"></i> Refresh
@@ -345,6 +489,7 @@
                                 style="font-size:11px; padding:2px 6px; color:#6b7280;"
                                 hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/prs/{{ $pr['id'] }}/unlink"
                                 hx-confirm="Unlink this PR from LT-{{ $ticketId }}?"
+                                hx-disabled-elt="this"
                                 hx-target="#{{ $panelId }}"
                                 hx-swap="outerHTML">
                             Unlink
@@ -371,6 +516,7 @@
                     style="font-size:12px; padding:4px 8px; flex-shrink:0;"
                     hx-post="{{ $baseUrl }}/githubpr/tickets/{{ $ticketId }}/link"
                     hx-include="#{{ $linkInputId }}"
+                    hx-disabled-elt="this"
                     hx-target="#{{ $panelId }}"
                     hx-swap="outerHTML">
                 Link PR

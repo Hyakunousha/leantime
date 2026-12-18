@@ -25,6 +25,10 @@ Route::post('/githubpr/project/{projectId}/repos', [ProjectSettings::class, 'bin
     ->whereNumber('projectId')
     ->name('githubpr.project.bind');
 
+Route::post('/githubpr/project/{projectId}/repos/{bindingId}/update', [ProjectSettings::class, 'updateRepo'])
+    ->whereNumber(['projectId', 'bindingId'])
+    ->name('githubpr.project.update');
+
 Route::post('/githubpr/project/{projectId}/repos/{bindingId}/default', [ProjectSettings::class, 'setDefaultRepo'])
     ->whereNumber(['projectId', 'bindingId'])
     ->name('githubpr.project.default');
@@ -41,6 +45,10 @@ Route::post('/githubpr/project/{projectId}/automation', [ProjectSettings::class,
 Route::get('/githubpr/tickets/{ticketId}/panel', [TicketPanel::class, 'show'])
     ->whereNumber('ticketId')
     ->name('githubpr.ticket.panel');
+
+Route::post('/githubpr/tickets/{ticketId}/target-repo', [TicketPanel::class, 'setTargetRepo'])
+    ->whereNumber('ticketId')
+    ->name('githubpr.ticket.targetRepo');
 
 Route::post('/githubpr/tickets/{ticketId}/branches', [TicketPanel::class, 'createBranch'])
     ->whereNumber('ticketId')

@@ -4,6 +4,7 @@ namespace Leantime\Plugins\GithubPr\Repositories;
 
 use Illuminate\Database\ConnectionInterface;
 use Leantime\Core\Db\Db as DbCore;
+use Leantime\Plugins\GithubPr\Services\RepoResolver;
 
 class PrRepository
 {
@@ -83,51 +84,69 @@ class PrRepository
     }
 
     /**
-     * Produce a compact Kanban badge summary (`label`, `tone`, `url`) for a ticket's PR list.
+     * Produce a compact Kanban badge summary (`label`, `tone`, `url`, `title`, optional `pills`)
+     * for a ticket's PR list. Multi-repo projects include short repo labels (`[Backend]`, `[Frontend]`)
+     * and clickable per-PR pills (up to 3) so teams can see & jump to each side directly from Kanban.
      *
      * @param  array<int, array<string, mixed>>  $prs
-     * @return array{label: string, tone: string, url: string}|null
+     * @param  array<string, string>  $repoLabels  Map of `repo_full_name => display_label`
+     * @return array{label: string, tone: string, url: string, title?: string, pills?: array<int, array{label: string, tone: string, url: string, title: string}>}|null
      */
-    public static function summarizeForKanbanBadge(array $prs): ?array
+    public static function summarizeForKanbanBadge(array $prs, array $repoLabels = [], bool $isMultiRepo = false): ?array
     {
-        $count = count($prs);
-        if ($count === 0) {
+        if ($prs === []) {
             return null;
         }
 
+        $distinctRepos = [];
+        foreach ($prs as $pr) {
+            $repoName = trim((string) ($pr['repo_full_name'] ?? ''));
+            if ($repoName !== '') {
+                $distinctRepos[strtolower($repoName)] = true;
+            }
+        }
+        $showRepoPrefix = $isMultiRepo || count($repoLabels) > 1 || count($distinctRepos) > 1;
+
+        // Ignore abandoned `closed` PRs when active or merged PRs exist for this ticket.
+        $nonClosed = array_values(array_filter(
+            $prs,
+            static fn (array $pr): bool => ($pr['state'] ?? '') !== 'closed'
+        ));
+        $relevant = $nonClosed !== [] ? $nonClosed : $prs;
+        $count = count($relevant);
+
         if ($count === 1) {
-            $pr = $prs[0];
-            $num = (int) ($pr['pr_number'] ?? 0);
-            $state = (string) ($pr['state'] ?? 'open');
-            $review = (string) ($pr['review_state'] ?? 'pending');
-            $ci = (string) ($pr['ci_state'] ?? 'unknown');
+            $pr = $relevant[0];
+            $prefix = $showRepoPrefix ? self::resolvePrRepoLabel($pr, $repoLabels) : null;
+            $single = self::buildSinglePrBadge($pr, $prefix);
 
-            if ($state === 'merged') {
-                return ['label' => sprintf('PR #%d · Merged', $num), 'tone' => 'merged', 'url' => (string) ($pr['url'] ?? '')];
-            }
-            if ($state === 'closed') {
-                return ['label' => sprintf('PR #%d · Closed', $num), 'tone' => 'closed', 'url' => (string) ($pr['url'] ?? '')];
-            }
-            if ($state === 'draft') {
-                return ['label' => sprintf('PR #%d · Draft', $num), 'tone' => 'draft', 'url' => (string) ($pr['url'] ?? '')];
-            }
-            if ($review === 'changes_requested' || $ci === 'failure' || ($pr['mergeable'] ?? null) === false) {
-                $detail = $review === 'changes_requested' ? 'Changes' : ($ci === 'failure' ? 'CI Failed' : 'Conflict');
-
-                return ['label' => sprintf('PR #%d · %s', $num, $detail), 'tone' => 'warning', 'url' => (string) ($pr['url'] ?? '')];
-            }
-            if ($review === 'approved') {
-                return ['label' => sprintf('PR #%d · Approved', $num), 'tone' => 'approved', 'url' => (string) ($pr['url'] ?? '')];
-            }
-
-            return ['label' => sprintf('PR #%d · Open', $num), 'tone' => 'open', 'url' => (string) ($pr['url'] ?? '')];
+            return [
+                'label' => $single['label'],
+                'tone' => $single['tone'],
+                'url' => $single['url'],
+                'title' => $single['title'],
+                'pills' => [[
+                    'label' => $single['label'],
+                    'tone' => $single['tone'],
+                    'url' => $single['url'],
+                    'title' => $single['title'],
+                ]],
+            ];
         }
 
         $merged = 0;
+        $closed = 0;
         $hasIssue = false;
-        foreach ($prs as $pr) {
-            if (($pr['state'] ?? '') === 'merged') {
+        $pills = [];
+        $shortParts = [];
+        $tooltipParts = [];
+
+        foreach ($relevant as $pr) {
+            $state = (string) ($pr['state'] ?? 'open');
+            if ($state === 'merged') {
                 $merged++;
+            } elseif ($state === 'closed') {
+                $closed++;
             } elseif (
                 ($pr['review_state'] ?? '') === 'changes_requested'
                 || ($pr['ci_state'] ?? '') === 'failure'
@@ -135,15 +154,110 @@ class PrRepository
             ) {
                 $hasIssue = true;
             }
+
+            $prefix = $showRepoPrefix ? self::resolvePrRepoLabel($pr, $repoLabels) : null;
+            $badge = self::buildSinglePrBadge($pr, $prefix);
+            $pills[] = $badge;
+            $tooltipParts[] = $badge['title'];
+
+            if ($prefix !== null && $prefix !== '') {
+                $shortParts[] = sprintf('[%s] %s', $prefix, $badge['status_text']);
+            }
         }
 
-        if ($merged === $count) {
-            return ['label' => sprintf('%d/%d PRs Merged', $merged, $count), 'tone' => 'merged', 'url' => (string) ($prs[0]['url'] ?? '')];
+        $allMerged = $merged === $count;
+        $allClosed = $closed === $count;
+        $tone = $allMerged ? 'merged' : ($allClosed ? 'closed' : ($hasIssue ? 'warning' : 'open'));
+
+        if ($showRepoPrefix && $count <= 3 && count($shortParts) === $count) {
+            $label = implode(' · ', $shortParts);
+        } elseif ($allClosed) {
+            $label = sprintf('%d/%d PRs Closed', $closed, $count);
+        } else {
+            $label = sprintf('%d/%d PRs Merged', $merged, $count);
         }
 
-        $tone = $hasIssue ? 'warning' : 'open';
+        $result = [
+            'label' => $label,
+            'tone' => $tone,
+            'url' => (string) ($relevant[0]['url'] ?? ''),
+            'title' => implode("\n", $tooltipParts),
+        ];
 
-        return ['label' => sprintf('%d/%d PRs Merged', $merged, $count), 'tone' => $tone, 'url' => (string) ($prs[0]['url'] ?? '')];
+        if ($showRepoPrefix && $count <= 3) {
+            $result['pills'] = array_map(
+                static fn (array $p): array => [
+                    'label' => $p['label'],
+                    'tone' => $p['tone'],
+                    'url' => $p['url'],
+                    'title' => $p['title'],
+                ],
+                $pills
+            );
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  array<string, mixed>  $pr
+     * @param  array<string, string>  $repoLabels
+     */
+    private static function resolvePrRepoLabel(array $pr, array $repoLabels): string
+    {
+        return RepoResolver::lookupRepoLabel($repoLabels, (string) ($pr['repo_full_name'] ?? ''));
+    }
+
+    /**
+     * @param  array<string, mixed>  $pr
+     * @return array{label: string, tone: string, url: string, title: string, status_text: string}
+     */
+    private static function buildSinglePrBadge(array $pr, ?string $repoPrefix): array
+    {
+        $num = (int) ($pr['pr_number'] ?? 0);
+        $state = (string) ($pr['state'] ?? 'open');
+        $review = (string) ($pr['review_state'] ?? 'pending');
+        $ci = (string) ($pr['ci_state'] ?? 'unknown');
+        $url = (string) ($pr['url'] ?? '');
+        $repoFullName = trim((string) ($pr['repo_full_name'] ?? ''));
+        $prTitle = trim((string) ($pr['title'] ?? ''));
+
+        if ($state === 'merged') {
+            $statusText = 'Merged';
+            $tone = 'merged';
+        } elseif ($state === 'closed') {
+            $statusText = 'Closed';
+            $tone = 'closed';
+        } elseif ($state === 'draft') {
+            $statusText = 'Draft';
+            $tone = 'draft';
+        } elseif ($review === 'changes_requested' || $ci === 'failure' || ($pr['mergeable'] ?? null) === false) {
+            $statusText = $review === 'changes_requested' ? 'Changes' : ($ci === 'failure' ? 'CI Failed' : 'Conflict');
+            $tone = 'warning';
+        } elseif ($review === 'approved') {
+            $statusText = 'Approved';
+            $tone = 'approved';
+        } else {
+            $statusText = 'Open';
+            $tone = 'open';
+        }
+
+        $label = ($repoPrefix !== null && $repoPrefix !== '')
+            ? sprintf('[%s] #%d · %s', $repoPrefix, $num, $statusText)
+            : sprintf('PR #%d · %s', $num, $statusText);
+
+        $ref = $repoFullName !== '' ? sprintf('%s#%d', $repoFullName, $num) : sprintf('PR #%d', $num);
+        $title = $prTitle !== ''
+            ? sprintf('%s — %s (%s)', $ref, $prTitle, $statusText)
+            : sprintf('%s (%s)', $ref, $statusText);
+
+        return [
+            'label' => $label,
+            'tone' => $tone,
+            'url' => $url,
+            'title' => $title,
+            'status_text' => $statusText,
+        ];
     }
 
     /**

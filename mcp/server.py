@@ -482,7 +482,11 @@ TOOLS = [
     },
     {
         "name": "get_ticket_prs",
-        "description": "Get GitHub repo binding (default_repo, default_branch, suggested_branch), linked branches, and Pull Requests for a Leantime task.",
+        "description": (
+            "Get GitHub multi-repo bindings (bound_repos with labels/match_tags), "
+            "resolved target_repo/target_branch for this task, suggested_branch, ai_prompt, "
+            "linked branches, and Pull Requests for a Leantime task."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {

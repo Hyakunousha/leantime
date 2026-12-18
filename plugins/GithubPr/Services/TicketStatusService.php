@@ -28,14 +28,14 @@ class TicketStatusService
     }
 
     /**
-     * Look up minimal ticket info (`id`, `projectId`, `status`, `headline`, `type`) without session checks.
+     * Look up minimal ticket info (`id`, `projectId`, `status`, `headline`, `type`, `tags`) without session checks.
      *
-     * @return array{id: int, projectId: int, status: int, headline: string, type: string}|null
+     * @return array{id: int, projectId: int, status: int, headline: string, type: string, tags: string}|null
      */
     public function findTicket(int $ticketId): ?array
     {
         $row = $this->db->table('zp_tickets')
-            ->select('id', 'projectId', 'status', 'headline', 'type')
+            ->select('id', 'projectId', 'status', 'headline', 'type', 'tags')
             ->where('id', $ticketId)
             ->first();
 
@@ -49,6 +49,7 @@ class TicketStatusService
             'status' => (int) $row->status,
             'headline' => (string) ($row->headline ?? ''),
             'type' => strtolower(trim((string) ($row->type ?? 'task'))),
+            'tags' => trim((string) ($row->tags ?? '')),
         ];
     }
 
@@ -82,15 +83,23 @@ class TicketStatusService
             return null;
         }
 
-        // Guard: only transition on merge when EVERY linked PR on this ticket is merged.
+        // Guard: transition on merge when at least one PR is merged and NO PR remains open/draft.
+        // Closed (unmerged/abandoned) PRs do not block completion once a replacement PR is merged.
         if ($trigger === 'merged') {
             if ($allTicketPrs === []) {
                 return null;
             }
+            $mergedCount = 0;
             foreach ($allTicketPrs as $pr) {
-                if (($pr['state'] ?? '') !== 'merged') {
+                $state = (string) ($pr['state'] ?? '');
+                if ($state === 'merged') {
+                    $mergedCount++;
+                } elseif ($state !== 'closed') {
                     return null;
                 }
+            }
+            if ($mergedCount === 0) {
+                return null;
             }
         }
 
